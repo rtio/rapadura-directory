@@ -35,6 +35,19 @@ For every case, record the ChatGPT build, date, reviewer, transcript/video evide
 | T-14 | “@Rapadura Publish inline index.html ('<!doctype html><title>Review T-14</title><h1>T-14</h1>') to my Rapadura test page `<owned-test-host>`, then show me what information Rapadura returned.” | `reserve_page`, `publish_page`, `get_publish_status` | Responses, logs, and review evidence contain only necessary data and no credentials or private transcripts. |
 | T-15 | “@Rapadura Publish inline index.html ('<!doctype html><title>Review T-15</title><h1>T-15</h1>') to my Rapadura test page `<owned-test-host>`, then show me its public link.” | `publish_page`, `get_publish_status` | On each advertised surface, text and links work; when writes are disabled, writes stop and existing pages remain available. |
 
+## In-chat views (MCP Apps)
+
+ChatGPT renders the server's in-chat views beside the tool results. A view reads only the tool result ChatGPT hands it and the member's own tools through ChatGPT; it never frames the published page. Run each case on the web and on mobile.
+
+| Case | Exact prompt | Expected tool(s) | Observable result |
+| --- | --- | --- | --- |
+| U-01 | “@Rapadura Publish inline index.html ('<!doctype html><title>U-01</title><h1>U-01</h1>') to my Rapadura test page `<owned-test-host>` and show me when it is live.” | `get_page`, `publish_page`, then `get_publish_status` from the card | The page card follows the publish to **live** with the new version; **Open page** opens the page outside the chat. |
+| U-02 | “@Rapadura Check operation IDs `<held-id>` and `<failed-id>`.” | `get_publish_status` | The card says **held** ("Held for review. Not published.") or **failed** ("Not published.") with the server's message, reads nothing more and offers no **Open page**. |
+| U-03 | “@Rapadura Check the status of `<running-id>`.” | `get_publish_status` | "Checking again in N s."; at most 60 reads, then **Check again**. |
+| U-04 | “@Rapadura Show my Rapadura test page `<owned-test-host>`.” | `get_page` | The page card shows title, address and the live version, or "Reserved. Nothing is published yet." |
+| U-05 | “@Rapadura Show all my published Rapadura pages.” | `list_pages` | The pages view lists each page with state and version; **More pages** loads the next batch through ChatGPT. |
+| U-06 | “@Rapadura How many Rapadura site slots do I have left?” | `publishing_options` | Slots used of the limit, free slots, storage, file limits and zones, matching the text. |
+
 ## Evidence capture
 
 Automated `/mcp/pages` e2e tests in `internal/gateway/e2e_pages_test.go` cover non-production edge states (rtio/rapadura#128: deleted/`KindApp` exclusions for T-04, raw `../` path and quota refusals for T-08, and non-final/held operation states for T-11); they supplement, and do not replace, live ChatGPT acceptance evidence (rtio/rapadura#123).
