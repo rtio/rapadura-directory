@@ -1,0 +1,124 @@
+name: release
+
+# A vX.Y.Z tag on main publishes both listings.
+#
+# claude:  fast-forwards the `release` branch to the tag. The Claude directory
+#          tracks that branch and picks up the commit (push webhook or its
+#          scheduled check). Plugin changes still pass Anthropic's review.
+# chatgpt: builds the ZIP strictly from chatgpt/listing.json and attaches it to
+#          the GitHub Release. OpenAI has no upload API: a person uploads the
+#          ZIP in the Plugins dashboard, submits it for review and publishes.
+#
+# The two publish independently after verify, so a ChatGPT listing still
+# waiting on owner facts does not hold back a Claude release.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  CLAUDE_CODE_VERSION: "2.1.337"
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Tag is on main
+        run: |
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "tag $GITHUB_REF_NAME is not on main; release from a merged commit" >&2
+            exit 1
+          fi
+      - name: Tag matches both package versions
+        run: |
+          chatgpt=$(python3 -c 'import json; print(json.load(open("chatgpt/plugin.template.json"))["version"])')
+          claude=$(python3 -c 'import json; print(json.load(open("claude/plugin/.claude-plugin/plugin.json"))["version"])')
+          if [ "v$chatgpt" != "$GITHUB_REF_NAME" ] || [ "v$claude" != "$GITHUB_REF_NAME" ]; then
+            echo "tag $GITHUB_REF_NAME, chatgpt/plugin.template.json $chatgpt, claude plugin $claude: all three must match" >&2
+            exit 1
+          fi
+      - name: Tests
+        run: |
+          python3 -m unittest discover -s chatgpt -p '*_test.py'
+          python3 -m unittest discover -s contract -p '*_test.py'
+          python3 -m unittest discover -s tests -p '*_test.py'
+      - name: Install Claude Code
+        run: npm install --global --no-fund --no-audit "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"
+      - name: Claude plugin and marketplace
+        env:
+          DISABLE_AUTOUPDATER: "1"
+        run: |
+          claude plugin validate --profile directory --strict claude/plugin
+          claude plugin validate --strict .
+      - name: Live /mcp/pages discovery contract
+        run: python3 contract/check_contract.py
+
+  claude:
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # Fast-forward only: a release branch that moved by hand stops the
+      # release instead of being overwritten.
+      - name: Publish to the Claude directory's tracked branch
+        run: |
+          if git rev-parse --verify --quiet origin/release >/dev/null &&
+             ! git merge-base --is-ancestor origin/release "$GITHUB_SHA"; then
+            echo "release has commits that $GITHUB_REF_NAME lacks; it must only ever move forward" >&2
+            exit 1
+          fi
+          git push origin "${GITHUB_SHA}:refs/heads/release"
+          echo "release -> $GITHUB_REF_NAME ($GITHUB_SHA)" >> "$GITHUB_STEP_SUMMARY"
+
+  github-release:
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --generate-notes \
+            assets/rapadura-icon-1024.png \
+            claude/submission.md
+
+  chatgpt:
+    needs: [verify, github-release]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the ChatGPT package
+        run: python3 chatgpt/build.py --config chatgpt/listing.json --output "dist/rapadura-chatgpt-$GITHUB_REF_NAME.zip"
+      - name: Attach it to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" "dist/rapadura-chatgpt-$GITHUB_REF_NAME.zip"
+      - name: What to do next
+        run: |
+          {
+            echo "### ChatGPT package ready"
+            echo "Upload \`rapadura-chatgpt-$GITHUB_REF_NAME.zip\` from the release in https://platform.openai.com/plugins"
+            echo "(\"Upload plugin to make changes\"), submit it for review, then publish. See docs/releasing.md."
+          } >> "$GITHUB_STEP_SUMMARY"

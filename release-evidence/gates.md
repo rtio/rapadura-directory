@@ -39,12 +39,12 @@ Local evidence refers to [packet audits](#evidence-index) and [review](review.md
 | A-07 | Packets 1–4 bounded denied/expired errors | Authentication maintainer: T-06/T-09 refusal, no disclosure, verified access-request route |
 | A-08 | Packets 5–6 member revocation/disconnection help | Release owner: verify help in each client and pages persist after disconnection |
 | P-01–P-02 | Packet 3 UTF-8 bundle/checked publishing; packet 4 wire validation; F1 raw Unicode refusal | Engineering: T-02 actual supported text-file transfer/content read-back |
-| P-03–P-05 | Packets 3–4 byte/count/path/type/schema refusals; `TestPagesMCPTextNamesWhatTheNextCallNeeds` (`../` traversal) in `internal/gateway/e2e_pages_test.go` | Engineering: R-04 and T-08 exact boundaries in live clients (#123, #124), no truncation/partial publication |
+| P-03–P-05 | Packets 3–4 byte/count/path/type/schema refusals; `TestPagesMCPTextNamesWhatTheNextCallNeeds` (`../` traversal) in `internal/gateway/e2e_pages_test.go` | Engineering: R-04 and T-08 exact boundaries in live clients (rtio/rapadura#123, rtio/rapadura#124), no truncation/partial publication |
 | P-06–P-07 | Packet 3 exact host/zone, ownership and expected-version checks | Engineering: T-02/T-03/T-07/T-10 target/current version evidence |
 | P-08–P-09 | Packet 3 deterministic packing, replay and operation recovery | Engineering: T-05/T-10 identical retry, changed-input refusal, original status |
-| P-10–P-11 | Packets 2–4 safe receipt/recovery projections; packets 5–6 accurate help; `TestPagesMCPOperationStates` in `internal/gateway/e2e_pages_test.go` | Engineering: T-11 pending/failed/unknown in live clients (#123, #124), prior live version and reservation state; inspect current page separately |
-| P-12 | Packet 3 existing quotas/rates and bounded refusal; `TestPagesMCPQuotaRefusals` in `internal/gateway/e2e_pages_test.go` | Engineering: T-08 quotas and appropriate next action/retry delay in live clients (#123, #124) |
-| L-01–L-02 | Packet 2 filter before limit by owner/static/live/grant; `TestPagesMCPMixedInventory` in `internal/gateway/e2e_pages_test.go` | Engineering: T-04/T-07/T-13 mixed inventories, same-account cross-client state in live clients (#123, #124) |
+| P-10–P-11 | Packets 2–4 safe receipt/recovery projections; packets 5–6 accurate help; `TestPagesMCPOperationStates` in `internal/gateway/e2e_pages_test.go` | Engineering: T-11 pending/failed/unknown in live clients (rtio/rapadura#123, rtio/rapadura#124), prior live version and reservation state; inspect current page separately |
+| P-12 | Packet 3 existing quotas/rates and bounded refusal; `TestPagesMCPQuotaRefusals` in `internal/gateway/e2e_pages_test.go` | Engineering: T-08 quotas and appropriate next action/retry delay in live clients (rtio/rapadura#123, rtio/rapadura#124) |
+| L-01–L-02 | Packet 2 filter before limit by owner/static/live/grant; `TestPagesMCPMixedInventory` in `internal/gateway/e2e_pages_test.go` | Engineering: T-04/T-07/T-13 mixed inventories, same-account cross-client state in live clients (rtio/rapadura#123, rtio/rapadura#124) |
 | L-03–L-04 | Packet 2 titles/state/server URL and bounded cursors; packet 4 wire | Engineering: T-12 complete cursor traversal and safe titles |
 | L-05–L-06 | Packet 2 authorized operation read/list, seven-day recovery window; `TestPagesMCPOperationStates` in `internal/gateway/e2e_pages_test.go` | Engineering: T-05/T-11 recovery in fresh conversation; expired/unavailable is not automatic retry permission |
 | D-01–D-03 | Packets 2–4 minimal projections and OAuth-only login | Release owner + engineering: T-14 minimal payload/log data; never request pasted credentials |
@@ -69,14 +69,14 @@ Local evidence refers to [packet audits](#evidence-index) and [review](review.md
 | C-06 | Packet 6 reviewer instructions | Product owner + authentication maintainer: R-02 secure account, sample pages, full connection instructions |
 | C-07 | Packet 4 local MCP checks; packet 6 seven-tool script | Engineering + release owner: exercise all seven tools in Claude and MCP inspection |
 | C-08 | Packet 6 accurate listing-status guidance | Release owner: independently verify public listing/connection; Verified only if granted |
-| T-01–T-15 | Automated coverage across packets 1–4 plus #128 non-production edge states (`TestPagesMCPMixedInventory`, `TestPagesMCPTextNamesWhatTheNextCallNeeds`, `TestPagesMCPQuotaRefusals`, `TestPagesMCPOperationStates` in `internal/gateway/e2e_pages_test.go`); fixed client scripts 5–6 | Named owners in each separate client table: execute every live-client row (#123, #124); all `NOT RUN` |
+| T-01–T-15 | Automated coverage across packets 1–4 plus rtio/rapadura#128 non-production edge states (`TestPagesMCPMixedInventory`, `TestPagesMCPTextNamesWhatTheNextCallNeeds`, `TestPagesMCPQuotaRefusals`, `TestPagesMCPOperationStates` in `internal/gateway/e2e_pages_test.go`); fixed client scripts 5–6 | Named owners in each separate client table: execute every live-client row (rtio/rapadura#123, rtio/rapadura#124); all `NOT RUN` |
 | R-01–R-07 | No local substitute for operational/external facts | Roles and next actions in gate table; all blocked |
 
-### Automated coverage for non-production states (#128)
+### Automated coverage for non-production states (rtio/rapadura#128)
 
-Production cannot safely produce these states without fault injection or database edits. The automated `/mcp/pages` e2e suite in `internal/gateway/e2e_pages_test.go` verifies the gateway's exact wire/text contract for each item in #128; live ChatGPT (#123) and Claude (#124) manual acceptance runs remain `NOT RUN` and pending.
+Production cannot safely produce these states without fault injection or database edits. The automated `/mcp/pages` e2e suite in `internal/gateway/e2e_pages_test.go` verifies the gateway's exact wire/text contract for each item in rtio/rapadura#128; live ChatGPT (rtio/rapadura#123) and Claude (rtio/rapadura#124) manual acceptance runs remain `NOT RUN` and pending.
 
-| Case | Non-production state (#128) | Automated `/mcp/pages` e2e test | Live client status (#123 / #124) |
+| Case | Non-production state (rtio/rapadura#128) | Automated `/mcp/pages` e2e test | Live client status (rtio/rapadura#123 / rtio/rapadura#124) |
 | --- | --- | --- | --- |
 | T-04 | Soft-deleted static site stays out of `list_pages` and reports `deleted` cleanly in `get_page` | `TestPagesMCPMixedInventory` | NOT RUN (pending) |
 | T-04 | Owned `KindApp` container site stays out of `list_pages` and returns `not_found` in `get_page` / `publish_page` | `TestPagesMCPMixedInventory` | NOT RUN (pending) |
@@ -86,9 +86,9 @@ Production cannot safely produce these states without fault injection or databas
 
 ## Evidence index
 
-- [Packet 1 access audit](../../.Codex/docs/analysis/2026-11-05-directory-packet-1.md); [packet 1b membership audit](../../.Codex/docs/analysis/2026-11-05-directory-packet-1b.md).
-- [Packet 2 read audit](../../.Codex/docs/analysis/2026-11-05-directory-packet-2.md); [packet 3 publishing audit](../../.Codex/docs/analysis/2026-11-05-directory-packet-3.md); [packet 4 MCP audit](../../.Codex/docs/analysis/2026-11-05-directory-packet-4.md).
-- [Packet 5 package audit](../../.Codex/docs/analysis/2026-11-05-directory-packet-5.md); [packet 6 submission-materials audit](../../.Codex/docs/analysis/2026-11-05-directory-packet-6.md). Provider research is dated 2026-11-05; revalidate before submission, not an assertion of current eligibility.
-- [Final review and focused follow-up](review.md); [coordinator repair audit](../../.Codex/docs/analysis/2026-11-05-directory-review-fixes.md); [verification provenance](README.md#verification-provenance).
+- [Packet 1 access audit](https://github.com/rtio/rapadura/blob/c19e437eeb3de5caf9b144e3efe3b3d5074888a6/.Codex/docs/analysis/2026-11-05-directory-packet-1.md); [packet 1b membership audit](https://github.com/rtio/rapadura/blob/c19e437eeb3de5caf9b144e3efe3b3d5074888a6/.Codex/docs/analysis/2026-11-05-directory-packet-1b.md).
+- [Packet 2 read audit](https://github.com/rtio/rapadura/blob/c19e437eeb3de5caf9b144e3efe3b3d5074888a6/.Codex/docs/analysis/2026-11-05-directory-packet-2.md); [packet 3 publishing audit](https://github.com/rtio/rapadura/blob/c19e437eeb3de5caf9b144e3efe3b3d5074888a6/.Codex/docs/analysis/2026-11-05-directory-packet-3.md); [packet 4 MCP audit](https://github.com/rtio/rapadura/blob/c19e437eeb3de5caf9b144e3efe3b3d5074888a6/.Codex/docs/analysis/2026-11-05-directory-packet-4.md).
+- [Packet 5 package audit](https://github.com/rtio/rapadura/blob/c19e437eeb3de5caf9b144e3efe3b3d5074888a6/.Codex/docs/analysis/2026-11-05-directory-packet-5.md); [packet 6 submission-materials audit](https://github.com/rtio/rapadura/blob/c19e437eeb3de5caf9b144e3efe3b3d5074888a6/.Codex/docs/analysis/2026-11-05-directory-packet-6.md). Provider research is dated 2026-11-05; revalidate before submission, not an assertion of current eligibility.
+- [Final review and focused follow-up](review.md); [coordinator repair audit](https://github.com/rtio/rapadura/blob/c19e437eeb3de5caf9b144e3efe3b3d5074888a6/.Codex/docs/analysis/2026-11-05-directory-review-fixes.md); [verification provenance](README.md#verification-provenance).
 
 No live test, provider access, deployment, enablement, submission or policy approval occurred in this packet. Final local candidate and full actual-race result are recorded in README. Do not store personal credentials or private access links in these records.

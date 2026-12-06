@@ -1,0 +1,13 @@
+{
+  "displayName": "Rapadura",
+  "shortDescription": "REPLACE short description",
+  "longDescription": "Publish and find your public static pages on Rapadura Network. Requires an approved Rapadura account with active PHPcomRapadura GitHub organization membership. An empty hostname reservation consumes a site quota slot even before any version is published, so used site slots can exceed the count of published pages shown by list_pages.",
+  "developerName": "REPLACE WITH VERIFIED OPENAI IDENTITY (Rapadura Network)",
+  "category": "REPLACE WITH A CATEGORY OFFERED BY THE OPENAI DASHBOARD",
+  "logoFile": "../assets/rapadura-icon-1024.png",
+  "websiteURL": "https://example.invalid/replace-with-public-website",
+  "supportURL": "https://example.invalid/replace-with-public-support-page",
+  "privacyPolicyURL": "https://rapadura.net/privacy",
+  "termsOfServiceURL": "https://rapadura.net/terms",
+  "gatewayURL": "https://agents.rapadura.net"
+}

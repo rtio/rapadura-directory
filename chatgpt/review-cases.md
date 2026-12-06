@@ -37,7 +37,7 @@ For every case, record the ChatGPT build, date, reviewer, transcript/video evide
 
 ## Evidence capture
 
-Automated `/mcp/pages` e2e tests in `internal/gateway/e2e_pages_test.go` cover non-production edge states (#128: deleted/`KindApp` exclusions for T-04, raw `../` path and quota refusals for T-08, and non-final/held operation states for T-11); they supplement, and do not replace, live ChatGPT acceptance evidence (#123).
+Automated `/mcp/pages` e2e tests in `internal/gateway/e2e_pages_test.go` cover non-production edge states (rtio/rapadura#128: deleted/`KindApp` exclusions for T-04, raw `../` path and quota refusals for T-08, and non-final/held operation states for T-11); they supplement, and do not replace, live ChatGPT acceptance evidence (rtio/rapadura#123).
 
 - ChatGPT desktop: **Not tested — release gate.** Evidence: ____________________
 - ChatGPT mobile: **Not tested — release gate.** Evidence: ____________________

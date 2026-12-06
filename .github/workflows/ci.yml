@@ -1,0 +1,77 @@
+name: ci
+
+# Every change: the tests, the Claude plugin and marketplace validation, a
+# preview of the ChatGPT package, and the live contract check. Daily as well,
+# because the gateway changes in rtio/rapadura and a break there must show up
+# here even when this repository is quiet.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 9 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CLAUDE_CODE_VERSION: "2.1.337"
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: ChatGPT package builder
+        run: python3 -m unittest discover -s chatgpt -p '*_test.py' -v
+      - name: Contract check
+        run: python3 -m unittest discover -s contract -p '*_test.py' -v
+      - name: Packages agree with each other
+        run: python3 -m unittest discover -s tests -p '*_test.py' -v
+
+  claude-plugin:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Claude Code
+        run: npm install --global --no-fund --no-audit "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"
+      - name: Plugin passes the Claude directory's checks
+        env:
+          DISABLE_AUTOUPDATER: "1"
+        run: claude plugin validate --profile directory --strict claude/plugin
+      - name: Marketplace is valid
+        env:
+          DISABLE_AUTOUPDATER: "1"
+        run: claude plugin validate --strict .
+
+  chatgpt-package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      # The committed listing still has owner-only placeholders, which a
+      # release build refuses. This preview builds it anyway, so every other
+      # field, limit and the logo are checked on each change. It is not a
+      # release artifact.
+      - name: Build a preview package
+        run: python3 chatgpt/build.py --config chatgpt/listing.json --output dist/rapadura-chatgpt-preview.zip --allow-synthetic
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rapadura-chatgpt-preview
+          path: dist/rapadura-chatgpt-preview.zip
+          retention-days: 7
+
+  contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Live /mcp/pages discovery contract
+        run: python3 contract/check_contract.py

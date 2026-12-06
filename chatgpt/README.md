@@ -4,12 +4,17 @@ This directory contains a deterministic package builder for OpenAI's universal *
 
 ## Build
 
-1. Copy `listing.example.json` to a private release-config file outside this repository.
-2. Replace every remaining placeholder value with verified, public facts. Do not add credentials, reviewer instructions, or extra fields.
-3. Run `python3 integrations/chatgpt/build.py --config /path/to/listing.json --output /path/to/rapadura-chatgpt.zip`.
-4. Inspect the ZIP entries and validate both manifests in the OpenAI Plugins portal (`https://platform.openai.com/plugins`, **With MCP**) before use.
+The release builds from `chatgpt/listing.json`, committed in this repository: the public listing facts and nothing else. Values the owner has not verified yet stay `REPLACE …` placeholders, and the builder refuses them, so a release fails until they are filled.
 
-The config requires OpenAI's current `displayName`, `shortDescription`, `longDescription`, `developerName`, `category`, `logoFile`, `websiteURL`, `supportURL`, `privacyPolicyURL`, and `termsOfServiceURL`, plus `gatewayURL`. Choose `category` from the current dashboard; this builder does not invent or hard-code categories. The logo is `integrations/rapadura-icon-1024.png` (the design-system mark, 1024×1024 RGB, rendered from `favicon.svg`); the builder checks its PNG structure, square dimensions (48–4096 px), and 5 MiB size limit, then writes it only to the allowlisted icon/logo paths. OpenAI metadata character limits are also enforced (`displayName` and `shortDescription` 30 chars, `longDescription` 4000 chars, `developerName` 80 chars, URLs 1024 chars, up to three unique single-line `defaultPrompt` entries of at most 128 chars). Every URL must be absolute HTTPS, use a valid public DNS hostname, and be free of URL credentials or credential query parameters; the gateway must be an origin. The builder rejects placeholders, secret-bearing keys, unknown fields, and extra file/input declarations. `--allow-synthetic` exists only for synthetic tests and must never be used for release output.
+1. Fill every placeholder in `chatgpt/listing.json` with verified, public facts. Do not add credentials, reviewer instructions, or extra fields.
+2. Build locally with `python3 chatgpt/build.py --config chatgpt/listing.json --output dist/rapadura-chatgpt.zip`. The release workflow runs the same command on a tag.
+3. Inspect the ZIP entries and validate both manifests in the OpenAI Plugins portal (`https://platform.openai.com/plugins`, **With MCP**) before use.
+
+`listing.example.json` stays as the annotated template.
+
+A `vX.Y.Z` tag builds the release ZIP in CI and attaches it to the GitHub Release; uploading it to OpenAI stays manual. See [docs/releasing.md](../docs/releasing.md).
+
+The config requires OpenAI's current `displayName`, `shortDescription`, `longDescription`, `developerName`, `category`, `logoFile`, `websiteURL`, `supportURL`, `privacyPolicyURL`, and `termsOfServiceURL`, plus `gatewayURL`. Choose `category` from the current dashboard; this builder does not invent or hard-code categories. The logo is `assets/rapadura-icon-1024.png` (the design-system mark, 1024×1024 RGB, rendered from `favicon.svg`); the builder checks its PNG structure, square dimensions (48–4096 px), and 5 MiB size limit, then writes it only to the allowlisted icon/logo paths. OpenAI metadata character limits are also enforced (`displayName` and `shortDescription` 30 chars, `longDescription` 4000 chars, `developerName` 80 chars, URLs 1024 chars, up to three unique single-line `defaultPrompt` entries of at most 128 chars). Every URL must be absolute HTTPS, use a valid public DNS hostname, and be free of URL credentials or credential query parameters; the gateway must be an origin. The builder rejects placeholders, secret-bearing keys, unknown fields, and extra file/input declarations. `--allow-synthetic` exists only for synthetic tests and must never be used for release output.
 
 OpenAI's manifest field reference requires `defaultPrompt` entries to omit app `@` mentions; `plugin.template.json` keeps `defaultPrompt` `@`-free while naming `Rapadura`, whereas manual prompts in `review-cases.md` pick `@Rapadura` explicitly so ChatGPT does not route page queries to ChatGPT's built-in `Pages` feature.
 
@@ -25,13 +30,13 @@ Checked against OpenAI's Plugins documentation on 2026-11-27: OpenAI's plugin pa
 
 OpenAI's Plugins guidelines (§6.3) and MCP server guide state that tool annotations (`readOnlyHint`, `destructiveHint`, `openWorldHint`) help ChatGPT and Codex choose confirmation behavior, and do **not** replace server-side authorization, validation, or confirmation for irreversible operations.
 
-In `internal/mcpserver/pages.go` (pinned by `TestPagesToolContract`), the seven `/mcp/pages` tools declare:
+In rtio/rapadura's `internal/mcpserver/pages.go` (pinned by `TestPagesToolContract`), the seven `/mcp/pages` tools declare:
 - Read-only (`readOnlyHint: true`, `destructiveHint: false`, `openWorldHint: false`, `idempotentHint: true`): `list_pages`, `get_page`, `publishing_options`, `get_publish_status`, `list_publish_operations`.
 - State-changing writes (`readOnlyHint: false`, `destructiveHint: true`, `idempotentHint: true`): `reserve_page` (`openWorldHint: false`; allocates a quota slot) and `publish_page` (`openWorldHint: true`; complete replacement of public live files).
 
-Observed ChatGPT behavior (#125): when the Rapadura plugin was set to **Always allow** in ChatGPT, writes executed without a host confirmation prompt; once **Always allow** was turned off, ChatGPT prompted the user to confirm before each write.
+Observed ChatGPT behavior (rtio/rapadura#125): when the Rapadura plugin was set to **Always allow** in ChatGPT, writes executed without a host confirmation prompt; once **Always allow** was turned off, ChatGPT prompted the user to confirm before each write.
 
-Server-side controls enforced by the gateway (`internal/mcpserver/pages.go`, `internal/gateway/core_pages*.go`, `internal/gateway/core.go`):
+Server-side controls enforced by the gateway in rtio/rapadura (`internal/mcpserver/pages.go`, `internal/gateway/core_pages*.go`, `internal/gateway/core.go`):
 - **Authorization and freshness:** OAuth tokens are bound to the `/mcp/pages` resource and `AgentProfilePages` grant (`requirePages`), checked against active `PHPcomRapadura` GitHub organization membership (60 s poll, 120 s max evidence age), and gated by `RAPADURA_PAGES_ENABLED`, `RAPADURA_PAGES_WRITES_ENABLED`, and `RAPADURA_AGENT_MUTATIONS`.
 - **Ownership and isolation:** `ownedPageSite` restricts reads and writes to the signed-in caller's own static sites (foreign sites and `KindApp` sites return `not_found`, even for operators). `/mcp/pages` exposes no site-deletion tool, and `publish_page` retains earlier live versions (up to 20 per site) for rollback.
 - **Pre-accept validation and concurrency:** `validatePageFiles` rejects invalid paths/types/sizes (`pagesExplained`) before creating an operation; `publish_page` requires explicit non-negative `expected_version` (`version_conflict` 409 on stale writes) and `request_key` (`request_key_conflict` on payload reuse mismatch).
@@ -45,7 +50,7 @@ Server-side controls enforced by the gateway (`internal/mcpserver/pages.go`, `in
 - Public privacy-policy URL: `https://rapadura.net/privacy` (`landing/site/privacy.html`)
 - Public terms URL: `https://rapadura.net/terms` (`landing/site/terms.html`)
 - Public contact email: `r@rapadura.net` (`landing/site/privacy.html`, `landing/site/terms.html`, `docs/en/chatgpt.md`)
-- Directory icon/logo asset: `integrations/rapadura-icon-1024.png` (1024×1024 RGB PNG)
+- Directory icon/logo asset: `assets/rapadura-icon-1024.png` (1024×1024 RGB PNG)
 
 ### Owner-only blockers (remain blank until owner completes portal steps and supplies evidence)
 
@@ -57,7 +62,7 @@ Server-side controls enforced by the gateway (`internal/mcpserver/pages.go`, `in
 - OpenAI review confirmation check (`destructiveHint: true` + server-side guards vs ChatGPT **Always allow**): ____________________
 - Dedicated reviewer account and sign-in steps entered only in OpenAI portal **Review details** (no MFA/email code barrier; never stored in repo): ____________________
 - Public-directory eligibility disclosure for manually admitted GitHub org community (R-01): ____________________
-- Live ChatGPT desktop/mobile acceptance runs (#123), accessible walkthrough video, automated scan findings, submission receipt, approval evidence, and public listing URL: ____________________
+- Live ChatGPT desktop/mobile acceptance runs (rtio/rapadura#123), accessible walkthrough video, automated scan findings, submission receipt, approval evidence, and public listing URL: ____________________
 
 Blank fields are release blockers, not assumed successes. Package generation does not establish provider review, approval, verification, eligibility, or publication.
 
@@ -69,6 +74,6 @@ Blank fields are release blockers, not assumed successes. Package generation doe
 - OpenAI plugin guidelines: https://developers.openai.com/plugins/plugin-guidelines
 - Portable plugin schema: https://agent-plugins.org/schemas/1.0.0/plugin.schema.json
 - Portable MCP schema: https://agent-plugins.org/schemas/1.0.0/mcp.schema.json
-- Rapadura pages and membership help: `docs/en/chatgpt.md`
-- Shared assistant help: `docs/en/assistant-pages.md`
-- ChatGPT release evidence record: `testing/directory-release/chatgpt.md`
+- Rapadura pages and membership help: https://github.com/rtio/rapadura-docs/blob/main/docs/en/chatgpt.md
+- Shared assistant help: https://github.com/rtio/rapadura-docs/blob/main/docs/en/assistant-pages.md
+- ChatGPT release evidence record: [release-evidence/chatgpt.md](../release-evidence/chatgpt.md)
