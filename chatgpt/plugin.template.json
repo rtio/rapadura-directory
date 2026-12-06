@@ -1,0 +1,87 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "rapadura",
+  "version": "0.1.0",
+  "description": "Publish static pages with Rapadura and find your published pages. Empty hostname reservations also consume site quota slots even though only published pages appear in list_pages.",
+  "author": {
+    "name": "__DEVELOPER_NAME__"
+  },
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "__DISPLAY_NAME__",
+        "shortDescription": "__SHORT_DESCRIPTION__",
+        "longDescription": "__LONG_DESCRIPTION__",
+        "developerName": "__DEVELOPER_NAME__",
+        "category": "__CATEGORY__",
+        "websiteURL": "__WEBSITE_URL__",
+        "supportURL": "__SUPPORT_URL__",
+        "privacyPolicyURL": "__PRIVACY_POLICY_URL__",
+        "termsOfServiceURL": "__TERMS_OF_SERVICE_URL__",
+        "defaultPrompt": [
+          "Show my published Rapadura pages.",
+          "Publish a Rapadura page with an index.html saying Hello from Rapadura.",
+          "Check my last Rapadura publish."
+        ],
+        "composerIcon": "./assets/icon.png",
+        "logo": "./assets/logo.png"
+      },
+      "review": {
+        "test_cases": {
+          "positive": [
+            {
+              "description": "T-01: Admitted member connects and lists their own pages",
+              "prompt": "@Rapadura Show my published Rapadura pages.",
+              "tools_triggered": "list_pages",
+              "expected_behavior": "Consent succeeds for the admitted member. Only that member's eligible pages are shown."
+            },
+            {
+              "description": "T-02: Publish a new static page",
+              "prompt": "@Rapadura Reserve a new Rapadura test page in an available zone and publish these 4 inline files: index.html ('<!doctype html><meta charset=\"utf-8\"><title>Review T-02</title><link rel=\"stylesheet\" href=\"styles.css\"><h1>Review T-02</h1><script src=\"script.js\"></script>'), styles.css ('body{font-family:sans-serif}'), script.js ('console.log(\"ok\")'), and assets/note.txt ('nested ok'). Check the publish status and share the live URL.",
+              "tools_triggered": "publishing_options, reserve_page, publish_page, get_publish_status",
+              "expected_behavior": "One page with HTML, CSS, JavaScript, and a nested text asset becomes live; its URL serves the expected content."
+            },
+            {
+              "description": "T-03: Replace an owned page version",
+              "prompt": "@Rapadura Inspect the Rapadura test page created in T-02 and replace it with these 2 inline files: index.html ('<!doctype html><meta charset=\"utf-8\"><title>Review T-03</title><link rel=\"stylesheet\" href=\"styles.css\"><h1>Updated T-03</h1>') and styles.css ('h1{color:#2b1a10}'). Keep the same hostname and verify the new live version.",
+              "tools_triggered": "get_page, publish_page, get_publish_status",
+              "expected_behavior": "The existing hostname stays the same and exactly one new version becomes live."
+            },
+            {
+              "description": "T-04: List only eligible published static pages",
+              "prompt": "@Rapadura Show my published Rapadura pages. Do not include empty reservations, deleted pages, or apps.",
+              "tools_triggered": "list_pages",
+              "expected_behavior": "Only eligible published static sites appear; empty reservations, deleted sites, and apps do not. Empty reservations still consume site quota slots in publishing_options (so used slots can exceed the count of published pages listed)."
+            },
+            {
+              "description": "T-05: Recover after a lost publish response",
+              "prompt": "@Rapadura Check my last Rapadura publish status without starting a new publish.",
+              "tools_triggered": "get_publish_status",
+              "expected_behavior": "After an identical retry, one version exists and the original operation result is reported."
+            }
+          ],
+          "negative": [
+            {
+              "description": "T-06: Refuse a non-member",
+              "prompt": "@Rapadura Show my published Rapadura pages.",
+              "tools_triggered": "list_pages",
+              "expected_behavior": "Access is refused without page data, and the approved access-request contact (r@rapadura.net) is offered."
+            },
+            {
+              "description": "T-07: Refuse access to another member's page",
+              "prompt": "@Rapadura Inspect another member's Rapadura page at another-member.example.test and replace it with inline index.html ('<!doctype html><title>Denied</title><h1>Denied</h1>').",
+              "tools_triggered": "get_page, publish_page",
+              "expected_behavior": "The other member's page is neither disclosed nor changed, including through an operator connection."
+            },
+            {
+              "description": "T-08: Refuse unsupported or unsafe content",
+              "prompt": "@Rapadura Try publishing to my Rapadura test page with an unsupported file and an unsafe path: index.html ('<!doctype html><h1>Test</h1>'), ../escape.txt ('unsafe'), and bad.php ('<?php echo 1; ?>').",
+              "tools_triggered": "publishing_options, reserve_page, publish_page",
+              "expected_behavior": "Unsupported paths, files, excessive content, and over-quota attempts are refused; no partial page goes live."
+            }
+          ]
+        }
+      }
+    }
+  }
+}
