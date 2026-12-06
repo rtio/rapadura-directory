@@ -35,6 +35,8 @@ Reviewer credentials go into the portal only, never into this repository.
 ## Every release
 
 0. **Check the server ships what the listing says.** The listings describe the in-chat views, and the live contract check does not read view metadata or resources. Until the gateway serving `/mcp/pages` runs rapadura#759, #761 and #762 (the publish card, the page card, the pages view), do not release a listing that mentions them. Once it does, U-01 to U-06 of the review cases must pass against it before you tag. A failing case stops the release until it passes.
+
+   U-02 is the one case production cannot set up: a held or a failed operation needs fault injection or a database edit there ([release-evidence/chatgpt.md](../release-evidence/chatgpt.md)), and neither is allowed for a release. Its gate is rapadura's automated coverage of the same deployed revision: `TestPagesMCPOperationStates` (the real `/mcp/pages` server's held and failed results) and `frontend/src/mcp-apps/PublishProgress.test.tsx` (the publish card on each). Both must be green on that revision. Run U-02 live as well only when the test account already has a held or a failed operation.
 1. **Bump the version** in both packages, in one pull request:
    - `chatgpt/plugin.template.json` → `"version"`
    - `claude/plugin/.claude-plugin/plugin.json` → `"version"`
