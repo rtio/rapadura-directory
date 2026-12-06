@@ -40,4 +40,4 @@ The last step is manual. Upload the ZIP in the OpenAI Plugins portal and enter t
 
 ## History
 
-The history up to the move is rapadura's history of `integrations/` and `testing/directory-release/`, filtered and renamed. The PRD and execution plans stay in rapadura under `plans/2026-11-05-*`. The evidence records link to them at a pinned commit.
+This repository starts from an import of rtio/rapadura's `integrations/` and `testing/directory-release/` as they were at commit `c19e437`. The earlier history stays in rapadura, which is private, and so does one evidence record that held internal addresses and a member's identity. Links into rapadura (the PRD, the plans, the analysis) and `rtio/rapadura#N` issue references resolve only for people with access to it.

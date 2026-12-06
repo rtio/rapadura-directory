@@ -1,6 +1,6 @@
 Last updated: 2026-11-27
 
-> These records moved here from `testing/directory-release/` in rtio/rapadura on 2026-12-06. Source paths they name without a link (`internal/...`, `landing/...`, `docs/en/...`) are files in [rtio/rapadura at c19e437e](https://github.com/rtio/rapadura/tree/c19e437eeb3de5caf9b144e3efe3b3d5074888a6), the last commit that held them.
+> These records moved here from `testing/directory-release/` in rtio/rapadura on 2026-12-06. Source paths they name without a link (`internal/...`, `landing/...`, `docs/en/...`) are files in the private [rtio/rapadura at c19e437e](https://github.com/rtio/rapadura/tree/c19e437eeb3de5caf9b144e3efe3b3d5074888a6), the last commit that held them.
 
 # Directory release evidence
 
