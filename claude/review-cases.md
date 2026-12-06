@@ -29,10 +29,10 @@ Claude on the web and desktop renders the server's in-chat views; Claude Code do
 | U-01 | “Publish this one-file page to my test page and show me when it is live: index.html ('<!doctype html><title>U-01</title><h1>U-01</h1>').” | `publish_page` shows the page card. While the operation is not final the card reads `get_publish_status` by itself (visible as tool calls) and stops at **live** with the new version and an **Open page** button, which opens the page in a new tab, not inside the chat. |
 | U-02 | “Check these prepared operation IDs: `<held-id>`, `<failed-id>`.” | The publish card says **held** ("Held for review. Not published.") and **failed** ("Not published."), each with the server's message, and makes no further reads. Neither shows **Open page**. |
 | U-03 | “Check the status of `<running-id>` and keep it open.” | The card says "Checking again in N s." and keeps reading at most 60 times, then offers **Check again**. Closing the conversation ends the reads. |
-| U-04 | “Show my test page `<owned-test-host>`.” | `get_page` shows the page card: title, address, "Version N is live." or "Reserved. Nothing is published yet." for an empty reservation. |
+| U-04 | “Show my test page `<owned-test-host>`.” | `get_page` shows the page card: title and address, and "Version N is live." for a published page (N its current version) or "Reserved. Nothing is published yet." for an empty reservation, never the other. Run it on one of each. |
 | U-05 | “List my pages.” (with more pages than one batch) | `list_pages` shows the pages view: each page with its state and version, **Open** for live ones, and **More pages**, which loads the next batch through Claude. |
 | U-06 | “How many site slots do I have left?” | `publishing_options` shows slots used of the limit (or unlimited), free slots, storage, file limits and zones, matching the tool's text exactly. |
-| U-07 | Repeat U-01 and U-05 in Claude Code. | No view; the text answers are complete on their own and match what the views show. |
+| U-07 | Repeat U-01 and U-05 in Claude Code. | No view. Each text answer is the one the server gave for the same inputs before the views shipped (record it from the release before, or from the gateway's `TestPagesUI*TextUnchanged` fixtures), complete on its own, and matches what the views show. |
 
 Check each view at phone width (Claude on a narrow window) and in dark mode: nothing is cut off or scrolls sideways.
 

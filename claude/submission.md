@@ -1,6 +1,6 @@
 # Claude Connectors Directory submission — draft
 
-Status: draft only. No submission, acceptance, Community listing, or Verified status is claimed. This is the remote MCP connector route. The server is an MCP connector with in-chat views (MCP Apps): three of its tools link a `ui://rapadura/*-v1.html` view through `_meta.ui.resourceUri`.
+Status: draft only. No submission, acceptance, Community listing, or Verified status is claimed. This is the remote MCP connector route. The server is an MCP connector with in-chat views (MCP Apps): five of its tools link one of three `ui://rapadura/*-v1.html` views through `_meta.ui.resourceUri`.
 
 Official references checked 2026-11-05: [Submit a connector](https://claude.com/docs/connectors/building/submission), [Authentication for connectors](https://claude.com/docs/connectors/building/authentication), [Connector pre-submission checklist](https://claude.com/docs/connectors/building/review-criteria), and [Software Directory Policy](https://support.claude.com/en/articles/13145358-anthropic-software-directory-policy).
 

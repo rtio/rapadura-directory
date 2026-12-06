@@ -34,6 +34,7 @@ Reviewer credentials go into the portal only, never into this repository.
 
 ## Every release
 
+0. **Check the server ships what the listing says.** The listings describe the in-chat views, and the live contract check does not read view metadata or resources. Until the gateway serving `/mcp/pages` runs rapadura#759, #761 and #762 (the publish card, the page card, the pages view), do not release a listing that mentions them. Once it does, run U-01 to U-06 of the review cases against it.
 1. **Bump the version** in both packages, in one pull request:
    - `chatgpt/plugin.template.json` → `"version"`
    - `claude/plugin/.claude-plugin/plugin.json` → `"version"`

@@ -44,7 +44,7 @@ ChatGPT renders the server's in-chat views beside the tool results. A view reads
 | U-01 | “@Rapadura Publish inline index.html ('<!doctype html><title>U-01</title><h1>U-01</h1>') to my Rapadura test page `<owned-test-host>` and show me when it is live.” | `get_page`, `publish_page`, then `get_publish_status` from the card | The page card follows the publish to **live** with the new version; **Open page** opens the page outside the chat. |
 | U-02 | “@Rapadura Check operation IDs `<held-id>` and `<failed-id>`.” | `get_publish_status` | The card says **held** ("Held for review. Not published.") or **failed** ("Not published.") with the server's message, reads nothing more and offers no **Open page**. |
 | U-03 | “@Rapadura Check the status of `<running-id>`.” | `get_publish_status` | "Checking again in N s."; at most 60 reads, then **Check again**. |
-| U-04 | “@Rapadura Show my Rapadura test page `<owned-test-host>`.” | `get_page` | The page card shows title, address and the live version, or "Reserved. Nothing is published yet." |
+| U-04 | “@Rapadura Show my Rapadura test page `<owned-test-host>`.” | `get_page` | The page card shows title and address, and "Version N is live." for a published page or "Reserved. Nothing is published yet." for an empty reservation, never the other. Run it on one of each. |
 | U-05 | “@Rapadura Show all my published Rapadura pages.” | `list_pages` | The pages view lists each page with state and version; **More pages** loads the next batch through ChatGPT. |
 | U-06 | “@Rapadura How many Rapadura site slots do I have left?” | `publishing_options` | Slots used of the limit, free slots, storage, file limits and zones, matching the text. |
 
