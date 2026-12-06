@@ -4,12 +4,15 @@ This directory contains a deterministic package builder for OpenAI's universal *
 
 ## Build
 
-1. Copy `listing.example.json` to a private release-config file outside this repository.
-2. Replace every remaining placeholder value with verified, public facts. Do not add credentials, reviewer instructions, or extra fields.
-3. Run `python3 integrations/chatgpt/build.py --config /path/to/listing.json --output /path/to/rapadura-chatgpt.zip`.
-4. Inspect the ZIP entries and validate both manifests in the OpenAI Plugins portal (`https://platform.openai.com/plugins`, **With MCP**) before use.
+The release builds from `chatgpt/listing.json`, committed in this repository: the public listing facts and nothing else. Values the owner has not verified yet stay `REPLACE …` placeholders, and the builder refuses them, so a release fails until they are filled.
 
-The config requires OpenAI's current `displayName`, `shortDescription`, `longDescription`, `developerName`, `category`, `logoFile`, `websiteURL`, `supportURL`, `privacyPolicyURL`, and `termsOfServiceURL`, plus `gatewayURL`. Choose `category` from the current dashboard; this builder does not invent or hard-code categories. The logo is `integrations/rapadura-icon-1024.png` (the design-system mark, 1024×1024 RGB, rendered from `favicon.svg`); the builder checks its PNG structure, square dimensions (48–4096 px), and 5 MiB size limit, then writes it only to the allowlisted icon/logo paths. OpenAI metadata character limits are also enforced (`displayName` and `shortDescription` 30 chars, `longDescription` 4000 chars, `developerName` 80 chars, URLs 1024 chars, up to three unique single-line `defaultPrompt` entries of at most 128 chars). Every URL must be absolute HTTPS, use a valid public DNS hostname, and be free of URL credentials or credential query parameters; the gateway must be an origin. The builder rejects placeholders, secret-bearing keys, unknown fields, and extra file/input declarations. `--allow-synthetic` exists only for synthetic tests and must never be used for release output.
+1. Fill every placeholder in `chatgpt/listing.json` with verified, public facts. Do not add credentials, reviewer instructions, or extra fields.
+2. Build locally with `python3 chatgpt/build.py --config chatgpt/listing.json --output dist/rapadura-chatgpt.zip`. The release workflow runs the same command on a tag.
+3. Inspect the ZIP entries and validate both manifests in the OpenAI Plugins portal (`https://platform.openai.com/plugins`, **With MCP**) before use.
+
+`listing.example.json` stays as the annotated template.
+
+The config requires OpenAI's current `displayName`, `shortDescription`, `longDescription`, `developerName`, `category`, `logoFile`, `websiteURL`, `supportURL`, `privacyPolicyURL`, and `termsOfServiceURL`, plus `gatewayURL`. Choose `category` from the current dashboard; this builder does not invent or hard-code categories. The logo is `assets/rapadura-icon-1024.png` (the design-system mark, 1024×1024 RGB, rendered from `favicon.svg`); the builder checks its PNG structure, square dimensions (48–4096 px), and 5 MiB size limit, then writes it only to the allowlisted icon/logo paths. OpenAI metadata character limits are also enforced (`displayName` and `shortDescription` 30 chars, `longDescription` 4000 chars, `developerName` 80 chars, URLs 1024 chars, up to three unique single-line `defaultPrompt` entries of at most 128 chars). Every URL must be absolute HTTPS, use a valid public DNS hostname, and be free of URL credentials or credential query parameters; the gateway must be an origin. The builder rejects placeholders, secret-bearing keys, unknown fields, and extra file/input declarations. `--allow-synthetic` exists only for synthetic tests and must never be used for release output.
 
 OpenAI's manifest field reference requires `defaultPrompt` entries to omit app `@` mentions; `plugin.template.json` keeps `defaultPrompt` `@`-free while naming `Rapadura`, whereas manual prompts in `review-cases.md` pick `@Rapadura` explicitly so ChatGPT does not route page queries to ChatGPT's built-in `Pages` feature.
 
