@@ -1,0 +1,16 @@
+{
+  "name": "rapadura",
+  "description": "Rapadura's plugins for Claude: publish and find your static pages on Rapadura Network.",
+  "owner": {
+    "name": "Rapadura Network",
+    "email": "r@rapadura.net",
+    "url": "https://rapadura.net"
+  },
+  "plugins": [
+    {
+      "name": "rapadura",
+      "source": "./claude/plugin",
+      "description": "Publish and find your public static pages on Rapadura Network."
+    }
+  ]
+}
