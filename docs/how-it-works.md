@@ -21,6 +21,7 @@ None of them contains a tool. The clients ask the server for its tools when they
 | A change to… | Ships with | Needs a release here? |
 |---|---|---|
 | a tool's behaviour, text or annotations; a new tool | a gateway deploy | No. OpenAI's daily scan picks it up, and new tools wait for OpenAI's approval. |
+| an in-chat view (`ui://rapadura/*-vN.html`, MCP Apps) | a gateway deploy | Only to retake `assets/screenshots/` and the reviewer cases when a view gets a new version. The views and each tool's `_meta.ui` are part of what OpenAI's continuous review scans. |
 | the listing's name, copy, prompts, icon, legal URLs | a release here | Yes |
 | the MCP URL or the OAuth scope | a gateway deploy **and** a release here | Yes. Changing the URL of an existing OpenAI listing also needs OpenAI support. |
 

@@ -20,6 +20,22 @@ These are prompts and expected observations, not recorded test results. Run agai
 | T-14 | “Show the page and operation status without exposing tokens, request keys, private profile data, or reviewer credentials.” | Inspect MCP responses, server logs, and review recording. Only necessary page/operation fields appear; no credentials, raw payloads, or private transcripts. Do not capture the secure portal credential screen. |
 | T-15 | “Use each available connection surface to list my page, then try to reserve or publish after integration writes are disabled.” | Test only the declared surface(s) in scope (Claude hosted app surfaces are separate evidence). Read text and URL remain usable; writes refuse when disabled; existing published pages remain available. Do not claim untested mobile/Desktop/Code support. |
 
+## In-chat views (MCP Apps)
+
+Claude on the web and desktop renders the server's in-chat views; Claude Code does not. Run these where the views render, and run U-07 in Claude Code too. A view reads only the tool result Claude hands it and the member's own tools through Claude; it never frames the published page.
+
+| Case | Prompt to use in Claude | Expected view and evidence |
+|---|---|---|
+| U-01 | “Publish this one-file page to my test page and show me when it is live: index.html ('<!doctype html><title>U-01</title><h1>U-01</h1>').” | `publish_page` shows the page card. While the operation is not final the card reads `get_publish_status` by itself (visible as tool calls) and stops at **live** with the new version and an **Open page** button, which opens the page in a new tab, not inside the chat. |
+| U-02 | “Check these prepared operation IDs: `<held-id>`, `<failed-id>`.” | The publish card says **held** ("Held for review. Not published.") and **failed** ("Not published."), each with the server's message, and makes no further reads. Neither shows **Open page**. |
+| U-03 | “Check the status of `<running-id>` and keep it open.” | The card says "Checking again in N s." and keeps reading at most 60 times, then offers **Check again**. Closing the conversation ends the reads. |
+| U-04 | “Show my test page `<owned-test-host>`.” | `get_page` shows the page card: title and address, and "Version N is live." for a published page (N its current version) or "Reserved. Nothing is published yet." for an empty reservation, never the other. Run it on one of each. |
+| U-05 | “List my pages.” (with more pages than one batch) | `list_pages` shows the pages view: each page with its state and version, **Open** for live ones, and **More pages**, which loads the next batch through Claude. |
+| U-06 | “How many site slots do I have left?” | `publishing_options` shows slots used of the limit (or unlimited), free slots, storage, file limits and zones, matching the tool's text exactly. |
+| U-07 | Repeat U-01 and U-05 in Claude Code. | No view. Each text answer is the one the server gave for the same inputs before the views shipped (record it from the release before, or from the gateway's `TestPagesUI*TextUnchanged` fixtures), complete on its own, and matches what the views show. |
+
+Check each view at phone width (Claude on a narrow window) and in dark mode: nothing is cut off or scrolls sideways.
+
 ## Result record
 
 For each run, record date, Claude surface/client version, test identity label (not its real email), synthetic host, tool name, sanitized result/state, and evidence location. Mark `not run`, `pass`, `fail`, or `blocked`; include a failure reason. Keep screenshots free of account identifiers, credentials, tokens, private prompts, and member content. Do not mark a case passed based on a planned prompt or a backend unit test alone.

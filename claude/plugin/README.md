@@ -39,6 +39,8 @@ The first time a tool runs, Claude opens Rapadura's sign-in page. Approve the re
 | `get_publish_status`, `list_publish_operations` | Follow a publish until it is live, failed or held |
 | `list_pages`, `get_page` | Your published pages and their live versions |
 
+In Claude on the web and desktop, the answers also show cards inside the chat: a publish followed until it is live, failed or held, a page with an **Open page** button, and your pages with your site slots and storage. The cards only show your own data and never open a page inside the chat. Claude Code shows the same answers as text.
+
 Publishing replaces the whole page, and Claude asks before each write unless you allowed the tool for good. Rapadura keeps the earlier versions of each page.
 
 ## Privacy and terms
