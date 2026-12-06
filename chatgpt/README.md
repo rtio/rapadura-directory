@@ -32,7 +32,7 @@ In rtio/rapadura's `internal/mcpserver/pages.go` (pinned by `TestPagesToolContra
 - Read-only (`readOnlyHint: true`, `destructiveHint: false`, `openWorldHint: false`, `idempotentHint: true`): `list_pages`, `get_page`, `publishing_options`, `get_publish_status`, `list_publish_operations`.
 - State-changing writes (`readOnlyHint: false`, `destructiveHint: true`, `idempotentHint: true`): `reserve_page` (`openWorldHint: false`; allocates a quota slot) and `publish_page` (`openWorldHint: true`; complete replacement of public live files).
 
-Observed ChatGPT behavior (#125): when the Rapadura plugin was set to **Always allow** in ChatGPT, writes executed without a host confirmation prompt; once **Always allow** was turned off, ChatGPT prompted the user to confirm before each write.
+Observed ChatGPT behavior (rtio/rapadura#125): when the Rapadura plugin was set to **Always allow** in ChatGPT, writes executed without a host confirmation prompt; once **Always allow** was turned off, ChatGPT prompted the user to confirm before each write.
 
 Server-side controls enforced by the gateway in rtio/rapadura (`internal/mcpserver/pages.go`, `internal/gateway/core_pages*.go`, `internal/gateway/core.go`):
 - **Authorization and freshness:** OAuth tokens are bound to the `/mcp/pages` resource and `AgentProfilePages` grant (`requirePages`), checked against active `PHPcomRapadura` GitHub organization membership (60 s poll, 120 s max evidence age), and gated by `RAPADURA_PAGES_ENABLED`, `RAPADURA_PAGES_WRITES_ENABLED`, and `RAPADURA_AGENT_MUTATIONS`.
@@ -60,7 +60,7 @@ Server-side controls enforced by the gateway in rtio/rapadura (`internal/mcpserv
 - OpenAI review confirmation check (`destructiveHint: true` + server-side guards vs ChatGPT **Always allow**): ____________________
 - Dedicated reviewer account and sign-in steps entered only in OpenAI portal **Review details** (no MFA/email code barrier; never stored in repo): ____________________
 - Public-directory eligibility disclosure for manually admitted GitHub org community (R-01): ____________________
-- Live ChatGPT desktop/mobile acceptance runs (#123), accessible walkthrough video, automated scan findings, submission receipt, approval evidence, and public listing URL: ____________________
+- Live ChatGPT desktop/mobile acceptance runs (rtio/rapadura#123), accessible walkthrough video, automated scan findings, submission receipt, approval evidence, and public listing URL: ____________________
 
 Blank fields are release blockers, not assumed successes. Package generation does not establish provider review, approval, verification, eligibility, or publication.
 
