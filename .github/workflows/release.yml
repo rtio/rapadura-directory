@@ -1,0 +1,42 @@
+name: release
+
+# A tag vX.Y.Z builds the ChatGPT package strictly from chatgpt/listing.json
+# and attaches it, the icon and the Claude field map to a GitHub Release.
+# Uploading to the OpenAI and Anthropic portals stays a human step: both
+# directories review every submission.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tag matches the plugin version
+        run: |
+          version=$(python3 -c 'import json; print(json.load(open("chatgpt/plugin.template.json"))["version"])')
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "tag $GITHUB_REF_NAME does not match chatgpt/plugin.template.json version $version" >&2
+            exit 1
+          fi
+      - name: Tests
+        run: |
+          python3 -m unittest discover -s chatgpt -p '*_test.py'
+          python3 -m unittest discover -s contract -p '*_test.py'
+      - name: Live /mcp/pages discovery contract
+        run: python3 contract/check_contract.py
+      - name: Build the ChatGPT package
+        run: python3 chatgpt/build.py --config chatgpt/listing.json --output "dist/rapadura-chatgpt-$GITHUB_REF_NAME.zip"
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --generate-notes \
+            "dist/rapadura-chatgpt-$GITHUB_REF_NAME.zip" \
+            assets/rapadura-icon-1024.png \
+            claude/submission.md

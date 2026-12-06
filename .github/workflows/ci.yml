@@ -1,0 +1,38 @@
+name: ci
+
+# Tests on every change, and the live contract check every day as well: the
+# gateway changes in rtio/rapadura, and a break there shows up here without a
+# commit in this repository.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 9 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: ChatGPT package builder
+        run: python3 -m unittest discover -s chatgpt -p '*_test.py' -v
+      - name: Contract check
+        run: python3 -m unittest discover -s contract -p '*_test.py' -v
+
+  contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Live /mcp/pages discovery contract
+        run: python3 contract/check_contract.py
