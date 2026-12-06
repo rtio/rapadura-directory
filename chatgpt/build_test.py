@@ -11,8 +11,8 @@ import zlib
 from pathlib import Path
 
 
-ROOT = Path(__file__).resolve().parents[2]
-BUILDER = ROOT / "integrations/chatgpt/build.py"
+ROOT = Path(__file__).resolve().parents[1]
+BUILDER = ROOT / "chatgpt/build.py"
 
 
 def synthetic_png():
@@ -168,7 +168,7 @@ class ChatGPTPackageBuilderTests(unittest.TestCase):
         self.assertEqual(first.read_bytes(), second.read_bytes())
 
     def test_builder_accepts_repo_listing_icon(self):
-        icon_path = ROOT / "integrations/rapadura-icon-1024.png"
+        icon_path = ROOT / "assets/rapadura-icon-1024.png"
         config = dict(self.config, logoFile=str(icon_path))
         result = self.run_builder(config, synthetic=True)
         self.assertEqual(result.returncode, 0, result.stderr)
