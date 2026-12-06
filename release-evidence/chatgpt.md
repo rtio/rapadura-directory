@@ -15,7 +15,7 @@ Last updated: 2026-11-27
 
 ## Separate acceptance cases
 
-The required results come from the [PRD](../../plans/2026-11-05-chatgpt-claude-directory-prd.md#11-acceptance-cases). Every row has actual result **NOT RUN**. Automated evidence is indexed separately; it does not fill these rows.
+The required results come from the [PRD](https://github.com/rtio/rapadura/blob/c19e437eeb3de5caf9b144e3efe3b3d5074888a6/plans/2026-11-05-chatgpt-claude-directory-prd.md#11-acceptance-cases). Every row has actual result **NOT RUN**. Automated evidence is indexed separately; it does not fill these rows.
 
 | Case | Required observation in ChatGPT | Actual result | Owner / next action |
 | --- | --- | --- | --- |
@@ -35,7 +35,7 @@ The required results come from the [PRD](../../plans/2026-11-05-chatgpt-claude-d
 | T-14 | Responses/logs/recording contain only necessary data, no credentials/private transcripts | NOT RUN | Release owner: inspect sanitized synthetic journey evidence and policy mapping |
 | T-15 | Advertised surfaces retain text/links; writes-off refuses writes while published pages remain online | NOT RUN | Engineering + release owner: execute authorized surface and operational matrix |
 
-T-01–T-05 supply the five positive submission cases; T-06–T-08 supply the three negative cases. T-09–T-15 remain release requirements. [Prepared review script](../../integrations/chatgpt/review-cases.md) is not execution evidence.
+T-01–T-05 supply the five positive submission cases; T-06–T-08 supply the three negative cases. T-09–T-15 remain release requirements. [Prepared review script](../chatgpt/review-cases.md) is not execution evidence.
 
 **Automated edge-state coverage (#128) vs. live ChatGPT acceptance (#123):** States that production cannot safely synthesize without fault injection or database edits (`T-04` deleted static sites and `KindApp` exclusion, `T-08` raw `../` paths rewritten by clients and site/storage quota refusals, and `T-11` `queued`/`running`/`awaiting_approval`/`held`/`cancelled`/`failed`/`needs_attention` operation projections) are verified automatically against the real `/mcp/pages` server in `internal/gateway/e2e_pages_test.go` (`TestPagesMCPMixedInventory`, `TestPagesMCPTextNamesWhatTheNextCallNeeds`, `TestPagesMCPQuotaRefusals`, `TestPagesMCPOperationStates`). Those automated e2e checks supplement, and do not replace, the pending live ChatGPT client run in #123.
 
@@ -57,6 +57,6 @@ These are local enforcement boundaries, not measured ChatGPT maxima. Capture exa
 
 ## Provider preparation and blockers
 
-[Packet-5 research](../../.Codex/docs/analysis/2026-11-05-directory-packet-5.md) retrieved provider/schema sources on **2026-11-05**. No fresh provider research or eligibility check was performed here. That research found OpenAI's documented `mcpServers.rapadura.extensions.com.openai.auth` OAuth/DCR extension conflicts with portable MCP 1.0.0's `additionalProperties: false` server schema. Submission remains blocked pending package owner/provider resolution; do not silently remove auth metadata or claim both validators pass.
+[Packet-5 research](https://github.com/rtio/rapadura/blob/c19e437eeb3de5caf9b144e3efe3b3d5074888a6/.Codex/docs/analysis/2026-11-05-directory-packet-5.md) retrieved provider/schema sources on **2026-11-05**. No fresh provider research or eligibility check was performed here. That research found OpenAI's documented `mcpServers.rapadura.extensions.com.openai.auth` OAuth/DCR extension conflicts with portable MCP 1.0.0's `additionalProperties: false` server schema. Submission remains blocked pending package owner/provider resolution; do not silently remove auth metadata or claim both validators pass.
 
-Product owner must supply verified publisher/domain/logo, public website/docs/support/privacy/terms/access-request URLs and approved policy text. Authentication maintainer and product owner must arrange a secure dedicated reviewer account with representative permissions through the authorized provider flow; no credentials belong here. Release owner must record portal validation, reviewer cases and accessible synthetic video, manual-membership eligibility clarification (R-01), account/region/surface availability (R-07), then separately record authorized submission, scan, review, approval, public directory URL and eligible-member connection. Every such external outcome is pending, not implied by the [local package](../../integrations/chatgpt/README.md).
+Product owner must supply verified publisher/domain/logo, public website/docs/support/privacy/terms/access-request URLs and approved policy text. Authentication maintainer and product owner must arrange a secure dedicated reviewer account with representative permissions through the authorized provider flow; no credentials belong here. Release owner must record portal validation, reviewer cases and accessible synthetic video, manual-membership eligibility clarification (R-01), account/region/surface availability (R-07), then separately record authorized submission, scan, review, approval, public directory URL and eligible-member connection. Every such external outcome is pending, not implied by the [local package](../chatgpt/README.md).

@@ -1,5 +1,7 @@
 Last updated: 2026-11-27
 
+> These records moved here from `testing/directory-release/` in rtio/rapadura on 2026-12-06. Source paths they name without a link (`internal/...`, `landing/...`, `docs/en/...`) are files in [rtio/rapadura at c19e437e](https://github.com/rtio/rapadura/tree/c19e437eeb3de5caf9b144e3efe3b3d5074888a6), the last commit that held them.
+
 # Directory release evidence
 
 **Local implementation is complete through packets 1–6 plus reviewed F1/F2 fixes. Release is blocked.** This record does not authorize deployment, feature enablement, provider access or submission.
@@ -28,7 +30,7 @@ This packet's `git fetch` failed due to unavailable GitHub HTTPS authentication.
 - [Requirements and gates](gates.md): all PRD IDs, responsible roles and concrete next actions.
 - [Independent review](review.md): original findings and focused resolution; unchanged by this packet.
 - [Usage](usage.md): actual packet model/effort, with unknown totals left unknown.
-- [PRD](../../plans/2026-11-05-chatgpt-claude-directory-prd.md), [execution packet](../../plans/2026-11-05-directory-execution/07-review-release.md), [contracts](../../plans/2026-11-05-directory-execution/contracts.md), [packet-7 working audit](../../.Codex/docs/analysis/2026-11-05-directory-release-evidence.md).
+- [PRD](https://github.com/rtio/rapadura/blob/c19e437eeb3de5caf9b144e3efe3b3d5074888a6/plans/2026-11-05-chatgpt-claude-directory-prd.md), [execution packet](https://github.com/rtio/rapadura/blob/c19e437eeb3de5caf9b144e3efe3b3d5074888a6/plans/2026-11-05-directory-execution/07-review-release.md), [contracts](https://github.com/rtio/rapadura/blob/c19e437eeb3de5caf9b144e3efe3b3d5074888a6/plans/2026-11-05-directory-execution/contracts.md), [packet-7 working audit](https://github.com/rtio/rapadura/blob/c19e437eeb3de5caf9b144e3efe3b3d5074888a6/.Codex/docs/analysis/2026-11-05-directory-release-evidence.md).
 
 ## Verification provenance
 

@@ -15,7 +15,7 @@ Last updated: 2026-11-27
 
 ## Separate acceptance cases
 
-The required results come from the [PRD](../../plans/2026-11-05-chatgpt-claude-directory-prd.md#11-acceptance-cases). Every row has actual result **NOT RUN**. Automated evidence is indexed separately; it does not fill these rows.
+The required results come from the [PRD](https://github.com/rtio/rapadura/blob/c19e437eeb3de5caf9b144e3efe3b3d5074888a6/plans/2026-11-05-chatgpt-claude-directory-prd.md#11-acceptance-cases). Every row has actual result **NOT RUN**. Automated evidence is indexed separately; it does not fill these rows.
 
 | Case | Required observation in Claude | Actual result | Owner / next action |
 | --- | --- | --- | --- |
@@ -35,7 +35,7 @@ The required results come from the [PRD](../../plans/2026-11-05-chatgpt-claude-d
 | T-14 | Responses/logs/recording contain only necessary data, no credentials/private transcripts | NOT RUN | Release owner: inspect sanitized synthetic journey evidence and policy mapping |
 | T-15 | Advertised surfaces retain text/links; writes-off refuses writes while published pages remain online | NOT RUN | Engineering + release owner: execute authorized surface and operational matrix |
 
-The [prepared review script](../../integrations/claude/review-cases.md) and MCP inspection plan do not establish that any case ran in Claude.
+The [prepared review script](../claude/review-cases.md) and MCP inspection plan do not establish that any case ran in Claude.
 
 **Automated edge-state coverage (#128) vs. live Claude acceptance (#124):** States that production cannot safely synthesize without fault injection or database edits (`T-04` deleted static sites and `KindApp` exclusion, `T-08` raw `../` paths and site/storage quota refusals, and `T-11` `queued`/`running`/`awaiting_approval`/`held`/`cancelled`/`failed`/`needs_attention` operation projections) are verified automatically against the real `/mcp/pages` server in `internal/gateway/e2e_pages_test.go` (`TestPagesMCPMixedInventory`, `TestPagesMCPTextNamesWhatTheNextCallNeeds`, `TestPagesMCPQuotaRefusals`, `TestPagesMCPOperationStates`). Those automated e2e checks supplement, and do not replace, the pending live Claude client run in #124.
 
@@ -58,6 +58,6 @@ These are local enforcement boundaries, not measured Claude maxima. Capture exac
 
 ## Provider preparation and blockers
 
-[Packet-6 research](../../.Codex/docs/analysis/2026-11-05-directory-packet-6.md) checked official provider documents on **2026-11-05**. Its portal/authentication/Community-versus-Verified findings are dated evidence, not a new eligibility or availability determination. No provider account was accessed here.
+[Packet-6 research](https://github.com/rtio/rapadura/blob/c19e437eeb3de5caf9b144e3efe3b3d5074888a6/.Codex/docs/analysis/2026-11-05-directory-packet-6.md) checked official provider documents on **2026-11-05**. Its portal/authentication/Community-versus-Verified findings are dated evidence, not a new eligibility or availability determination. No provider account was accessed here.
 
-Product owner must supply verified publisher/domain/logo, public website/docs/support/privacy/terms/access-request URLs, support contact and approved policy/data-handling answers. Authentication maintainer and product owner must arrange a secure dedicated reviewer account with sample pages and representative permissions through the authorized provider flow; no credentials belong here. Release owner must verify eligible account/organization, countries/surfaces and portal requirements before entering the [prepared field map](../../integrations/claude/submission.md), reviewing policy acknowledgments and executing all tools. Record scan, review, approval and public listing separately after authorized submission. Never label a Community listing Verified without Anthropic granting that status. [Prepared materials](../../integrations/claude/README.md) establish none of these external outcomes.
+Product owner must supply verified publisher/domain/logo, public website/docs/support/privacy/terms/access-request URLs, support contact and approved policy/data-handling answers. Authentication maintainer and product owner must arrange a secure dedicated reviewer account with sample pages and representative permissions through the authorized provider flow; no credentials belong here. Release owner must verify eligible account/organization, countries/surfaces and portal requirements before entering the [prepared field map](../claude/submission.md), reviewing policy acknowledgments and executing all tools. Record scan, review, approval and public listing separately after authorized submission. Never label a Community listing Verified without Anthropic granting that status. [Prepared materials](../claude/README.md) establish none of these external outcomes.
