@@ -60,7 +60,7 @@ Server-side controls enforced by the gateway in rtio/rapadura (`internal/mcpserv
 - OpenAI verified **Developer identity** in organization settings (`https://platform.openai.com/settings/organization/general`): **Verified** on `Personal` organization (**Individual: Approved**, `2026-12-07`).
 - Verified publisher domain and live `/.well-known/openai-apps-challenge` token verification evidence: ____________________
 - Approved public access-request route (currently email `r@rapadura.net`): ____________________
-- OpenAI portal ZIP upload & live schema check (`mcpServers.rapadura.extensions.com.openai.auth` vs discovery-only `mcp.json`): ____________________
+- OpenAI portal ZIP upload & live schema check (`mcpServers.rapadura.extensions.com.openai.auth` vs discovery-only `mcp.json`): `v0.1.3` ZIP uploaded cleanly in the `Personal` org portal on `2026-12-07` (`plugin_asdk_app_6b16d1975cec8191b5dd81bcf07fb7b3`, `0.1.3 · Draft`: `Metadata: No findings`, `Skills: No skills in this version`, explicit `authorizationUrl`/`tokenUrl`/`registrationUrl` accepted, `5/5` positive & `3/3` negative test cases loaded); live **MCPs → `rapadura` → Connect** & tool scan pending domain verification (`____________________`).
 - OpenAI review confirmation check (`destructiveHint: true` + server-side guards vs ChatGPT **Always allow**): ____________________
 - Dedicated reviewer account and sign-in steps entered only in OpenAI portal **Review details** (no MFA/email code barrier; never stored in repo): ____________________
 - Public-directory eligibility disclosure for manually admitted GitHub org community (R-01): ____________________

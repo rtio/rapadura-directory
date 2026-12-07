@@ -19,13 +19,13 @@ You need an approved Rapadura account. See [claude/plugin/README.md](claude/plug
 | Channel | What is listed | How an update gets there | CI does | A person does |
 |---|---|---|---|---|
 | **Claude Code marketplace** (this repo) | `claude/plugin/` | Merge to `main`. Installed copies upgrade when `version` changes. | Validates the plugin and the marketplace on every change | Nothing |
-| **Claude directory, plugin bundle** | `claude/plugin/` from this public repo | A release fast-forwards the `release` branch. The directory tracks it. | Publishes on every `vX.Y.Z` tag | First submission; Anthropic's review |
-| **Claude directory, MCP connector** | the server URL | Nothing: the listing points at the live server | Checks the server's contract daily | First submission ([claude/submission.md](claude/submission.md)) |
-| **OpenAI Plugins directory** (ChatGPT and Codex) | the ZIP from `chatgpt/` | A new ZIP, uploaded in the dashboard and reviewed | Builds the ZIP and attaches it to the GitHub Release | Upload, submit, publish |
+| **Claude directory, plugin bundle** | `claude/plugin/` from this public repo | Tagging `vX.Y.Z` fast-forwards `origin/release`. Claude checks `release` automatically (~every 6h); with `Auto-publish: Yes`, later versions that pass checks publish or enter review automatically. *(Icon locks on first submit.)* | Fast-forwards `origin/release` on every `vX.Y.Z` tag | First submit + **Request publishing** on v1; Anthropic's review |
+| **Claude directory, MCP connector** | the server URL | **Manual in portal.** `/directory/manage/rapadura/edit` is form-managed, not git-tracked. MCP URL or OAuth scope changes need gateway deploy + portal edit. | Checks the server's contract daily | First submission ([claude/submission.md](claude/submission.md)) + manual portal edits |
+| **OpenAI Plugins directory** (ChatGPT and Codex) | the ZIP from `chatgpt/` | **Manual upload.** Download the ZIP from the GitHub Release, then **Upload new version → Submit for review → Publish** in the dashboard. | Builds the ZIP and attaches it to the GitHub Release | Upload, domain/MCP verify, submit, publish |
 
-Tool changes ship with the gateway and need none of this. ChatGPT and Claude read the tools from the server every time they connect, and OpenAI rescans the server daily. A release here is for what the listings themselves say: name, copy, icon, URLs, scope, version.
+Tool and view changes ship with the gateway: ChatGPT and Claude read tools and views live when they connect, and OpenAI rescans the server continuously/daily (new tools wait for OpenAI approval, while Claude's connector snapshot refreshes only on manual portal re-sync). A release here is for what the listings themselves say: name, copy, icon, URLs, scope, version.
 
-[docs/how-it-works.md](docs/how-it-works.md) explains the pieces, and [docs/releasing.md](docs/releasing.md) covers the one-time portal setup and every release after it.
+[docs/how-it-works.md](docs/how-it-works.md) explains the pieces and per-channel sync matrix, [docs/releasing.md](docs/releasing.md) covers portal setup and every release, and [docs/adding-a-directory.md](docs/adding-a-directory.md) documents the end-to-end onboarding process for future players (Grokbot, Muse, Antigravity, and others).
 
 ## Layout
 
@@ -38,6 +38,7 @@ Tool changes ship with the gateway and need none of this. ChatGPT and Claude rea
 | `assets/rapadura-icon-1024.png` | The icon. Both packages ship it, and a test keeps the plugin's copy identical. |
 | `contract/` | The live check of what the listings assume about the server |
 | `tests/` | Checks that the packages agree with each other: gateway, version, privacy policy, scope, icon |
+| `docs/` | Architecture & update matrix ([how-it-works.md](docs/how-it-works.md)), release runbook ([releasing.md](docs/releasing.md)), and onboarding guide for new directories ([adding-a-directory.md](docs/adding-a-directory.md)) |
 | `release-evidence/` | Release gates and evidence records from the first submission round |
 | `.github/workflows/` | `ci.yml` (every change and daily) and `release.yml` (tags) |
 
@@ -52,7 +53,7 @@ python3 -m unittest discover -s tests -p '*_test.py'
 python3 contract/check_contract.py                       # live, read-only, no token
 claude plugin validate --profile directory --strict claude/plugin
 claude plugin validate --strict .
-python3 chatgpt/build.py --config chatgpt/listing.json --output dist/preview.zip --allow-synthetic
+python3 chatgpt/build.py --config chatgpt/listing.json --output dist/rapadura-chatgpt.zip
 ```
 
 Changes go through pull requests to `main`; CI runs on each one. Never commit a credential, reviewer account or private evidence. Reviewer access goes into the portals only. This repository is public, and its history started clean (see below).
