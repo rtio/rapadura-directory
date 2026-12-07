@@ -66,7 +66,14 @@ Reviewer credentials go into the portal only, never into this repository.
 5. **Finish ChatGPT by hand.** Download `rapadura-chatgpt-vX.Y.Z.zip` from the GitHub Release. At https://platform.openai.com/plugins choose the Rapadura plugin, then **Upload plugin to make changes** / **Upload new version**. Fix any findings the upload checks report, then **Submit for review**, and **Publish** once it is approved. Only one review can be open per plugin. (Changing the MCP URL of an existing OpenAI listing also requires OpenAI support.)
 6. **Check both Claude listings:**
    - **Plugin bundle:** Confirm Claude picked up the fast-forwarded `origin/release` commit (~every 6h, or click **Check for new commits**). With `Auto-publish: Yes`, later versions that pass checks publish or enter Anthropic review automatically (remember the listing icon stays locked from the first submit).
-   - **MCP connector:** `/directory/manage/rapadura/edit` is form-managed, not git-tracked. If listing copy, icon, legal URLs, MCP URL, or OAuth scope changed, apply the edit in the portal manually (and re-sync tools if tool schemas or descriptions changed).
+   - **MCP connector:** `/directory/manage/rapadura/edit` is form-managed, not git-tracked. If listing copy, icon, legal URLs, MCP URL, or OAuth scope changed, apply the edit in the portal manually (and see [After gateway-only tool changes](#after-gateway-only-tool-changes) below when tool schemas or descriptions change).
+
+## After gateway-only tool changes
+
+When a gateway deploy in `rtio/rapadura` changes only tool schemas, annotations, or descriptions (without changing listing metadata, screenshots, MCP URL, or OAuth scope), **no `vX.Y.Z` release is needed here**:
+
+- **Claude MCP connector:** Re-sync tools manually in `/directory/manage/rapadura/edit` so the directory's stored snapshot of tools and descriptions stays current (live Claude sessions already read updated tools on connect).
+- **Claude Plugin bundle & OpenAI Plugins:** Live clients discover tools on connect, and OpenAI's continuous/daily scan picks up tool and view updates automatically (new tools wait for OpenAI approval).
 
 ## When something fails
 
