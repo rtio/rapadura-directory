@@ -1,6 +1,6 @@
 {
   "name": "rapadura",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Publish and find your public static pages on Rapadura Network. Connects to the Rapadura pages server and signs in with your approved Rapadura account.",
   "author": {
     "name": "Rapadura Network",
