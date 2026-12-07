@@ -8,7 +8,7 @@ First, the one-time setup. Nothing below needs repeating after it.
 
 ### Owner facts for ChatGPT
 
-`chatgpt/listing.json` holds two `REPLACE …` placeholders: `developerName` and `category` (which must match the signed-in OpenAI dashboard). The builder refuses placeholders, so the release's `chatgpt` job fails until they are filled. The Claude release is not affected. Fill them in a pull request with verified, public facts only. [chatgpt/README.md](../chatgpt/README.md) lists the limits and the remaining owner-only blockers (developer identity, domain verification, reviewer account).
+`chatgpt/listing.json` is populated with verified public listing facts (`developerName` and `category` from the OpenAI dashboard), and both CI and releases run `chatgpt/build.py` strictly without placeholders. Never add credentials, reviewer instructions, or unverified claims to `listing.json`. [chatgpt/README.md](../chatgpt/README.md) lists the schema limits and the remaining OpenAI dashboard blockers (portal upload scan, domain verification, reviewer account).
 
 ### Claude directory: connector and plugin bundle
 

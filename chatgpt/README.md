@@ -56,8 +56,8 @@ Server-side controls enforced by the gateway in rtio/rapadura (`internal/mcpserv
 
 ### Owner-only blockers (remain blank until owner completes portal steps and supplies evidence)
 
-- Remaining placeholders in `chatgpt/listing.json` filled from the signed-in OpenAI dashboard and strict release ZIP verified (`developerName`, OpenAI dashboard `category`): ____________________
-- OpenAI verified **Developer identity** in organization settings (`https://platform.openai.com/settings/organization/general`): ____________________
+- Remaining placeholders in `chatgpt/listing.json` filled from the signed-in OpenAI dashboard and strict release ZIP verified (`developerName`, OpenAI dashboard `category`): `developerName: "Rapadura Network"`, `category: "Developer Tools"` (`2026-12-07`; strict `chatgpt/build.py` verified).
+- OpenAI verified **Developer identity** in organization settings (`https://platform.openai.com/settings/organization/general`): **Verified** on `Personal` organization (**Individual: Approved**, `2026-12-07`).
 - Verified publisher domain and live `/.well-known/openai-apps-challenge` token verification evidence: ____________________
 - Approved public access-request route (currently email `r@rapadura.net`): ____________________
 - OpenAI portal ZIP upload & live schema check (`mcpServers.rapadura.extensions.com.openai.auth` vs discovery-only `mcp.json`): ____________________
