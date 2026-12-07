@@ -214,6 +214,11 @@ def validate_schemas(catalog: Catalog, root: Path, errors: list[str]) -> None:
     root_gem = json.loads((root / "gemini-extension.json").read_text(encoding="utf-8"))
     if root_gem["mcpServers"]["rapadura"].get("httpUrl") != mcp_url:
         errors.append("root gemini-extension.json httpUrl mismatch")
+    pages_entry = root_gem["mcpServers"].get("rapadura-pages", {})
+    if pages_entry.get("httpUrl") != pages_url:
+        errors.append("root gemini-extension.json missing or mismatched rapadura-pages httpUrl")
+    if pages_entry.get("oauth", {}).get("scopes") != [catalog.service("pages")["oauthScope"]]:
+        errors.append("root gemini-extension.json rapadura-pages oauth scopes mismatch")
     if not (root / root_gem["contextFileName"]).is_file():
         errors.append("root gemini-extension.json missing contextFileName target")
 
