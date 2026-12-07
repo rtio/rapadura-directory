@@ -87,7 +87,7 @@ class ChatGPTPackageBuilderTests(unittest.TestCase):
             plugin = json.loads(archive.read("plugin.json"))
             mcp = json.loads(archive.read("mcp.json"))
         self.assertEqual(plugin["name"], "rapadura")
-        self.assertEqual(plugin["version"], "0.1.2")
+        self.assertEqual(plugin["version"], "0.1.3")
         self.assertEqual(plugin["author"]["name"], self.config["developerName"])
         review = plugin["extensions"]["com.openai"]["review"]["test_cases"]
         self.assertEqual(len(review["positive"]), 5)
@@ -98,6 +98,9 @@ class ChatGPTPackageBuilderTests(unittest.TestCase):
         auth = server["extensions"]["com.openai"]["auth"]
         self.assertEqual(auth["baseScopes"], ["pages"])
         self.assertEqual(auth["client"], {"mode": "dcr"})
+        self.assertEqual(auth["authorizationUrl"], "https://gateway.example.test/oauth/authorize")
+        self.assertEqual(auth["tokenUrl"], "https://gateway.example.test/oauth/token")
+        self.assertEqual(auth["registrationUrl"], "https://gateway.example.test/oauth/register")
 
     def test_rejects_missing_required_fields(self):
         config = dict(self.config)
