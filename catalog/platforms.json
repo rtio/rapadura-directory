@@ -126,13 +126,13 @@
     "category": "IDE & Coding Agents",
     "integrationType": "Gemini CLI Extension (`gemini-extension.json` + `GEMINI.md` + `skills/`)",
     "status": "Prepared / ready for publication",
-    "services": ["mcp"],
-    "capabilitiesSummary": "Remote Streamable HTTP `/mcp` via `httpUrl`, context playbook (`GEMINI.md`), and `rapadura-sites` skill; deterministic `.tar.gz` release archive",
-    "authAndOnboarding": "OAuth 2.1 discovery (`authProviderType: \"oauth\"`, `mcp` scope) via `/mcp auth rapadura`",
+    "services": ["mcp", "pages"],
+    "capabilitiesSummary": "Remote Streamable HTTP `/mcp` via `httpUrl` + context & `rapadura-sites` skill in standalone archive; root `gemini-extension.json` adds `/mcp/pages` for `rapadura-pages`",
+    "authAndOnboarding": "OAuth 2.1 discovery (`authProviderType: \"oauth\"`, `mcp` / `pages` scopes) via `/mcp auth`",
     "installLinkOrCommand": "`gemini extensions install <tarball-or-local-path>` ([platforms/gemini/submission.md](../platforms/gemini/submission.md))",
     "submissionLink": "[geminicli.com/extensions](https://geminicli.com/extensions) (auto-indexed via GitHub topic `gemini-cli-extension`)",
-    "artifacts": ["platforms/gemini/rapadura/gemini-extension.json", "platforms/gemini/rapadura/GEMINI.md", "platforms/gemini/submission.md"],
-    "limitationsAndBlockers": "Gallery crawler expects `gemini-extension.json` at repo root or release tarball; awaiting owner decision before adding GitHub repo topic or root manifest"
+    "artifacts": ["gemini-extension.json", "platforms/gemini/rapadura/gemini-extension.json", "platforms/gemini/rapadura/GEMINI.md", "platforms/gemini/submission.md"],
+    "limitationsAndBlockers": "Root `gemini-extension.json` (both `/mcp` and `/mcp/pages`) and standalone `/mcp` release archive ready; owner must set and verify GitHub topic `gemini-cli-extension` after merge to enable `geminicli.com/extensions` indexing"
   },
   {
     "id": "antigravity",
@@ -175,9 +175,9 @@
     "capabilitiesSummary": "20 `/mcp` tools (`streamable-http` in portable `mcp.json`), both shared skills (`rapadura-sites`, `rapadura-pages`), and strict Agent Plugins 1.0 compliance",
     "authAndOnboarding": "OAuth 2.1 DCR (`mcp` scope) or local `rapadura mcp` in `~/.copilot/mcp-config.json`",
     "installLinkOrCommand": "`copilot plugin marketplace add rtio/rapadura-directory` then `copilot plugin install rapadura@rapadura`",
-    "submissionLink": "[github.com/github/copilot-plugins](https://github.com/github/copilot-plugins) ([platforms/copilot/submission.md](../platforms/copilot/submission.md))",
+    "submissionLink": "[github.com/github/awesome-copilot](https://github.com/github/awesome-copilot) ([platforms/copilot/submission.md](../platforms/copilot/submission.md))",
     "artifacts": [".github/plugin/marketplace.json", "platforms/copilot/rapadura/plugin.json", "platforms/copilot/rapadura/mcp.json", "platforms/copilot/copilot-cli-mcp-config.json"],
-    "limitationsAndBlockers": "Awaiting owner approval to open PR to `github/copilot-plugins`; local Git marketplace ready once merged"
+    "limitationsAndBlockers": "Submit via `github/awesome-copilot` external plugin review workflow (`github/copilot-plugins` is archived); local Git marketplace installs directly from this repo"
   },
   {
     "id": "vscode-copilot",

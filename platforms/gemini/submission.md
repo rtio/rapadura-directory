@@ -24,9 +24,19 @@ gemini extensions install https://github.com/rtio/rapadura-directory/releases/do
 
 Inside Gemini CLI, run `/mcp auth rapadura` to sign in via OAuth 2.1 + PKCE (`S256`).
 
-### Optional Gemini CLI Gallery publishing (with owner approval)
+### Gemini CLI Gallery publishing (`geminicli.com/extensions`)
 
-`geminicli.com/extensions` auto-indexes public GitHub repositories tagged with topic `gemini-cli-extension` that contain `gemini-extension.json` at repository root (or release archive). Because `rtio/rapadura-directory` is a multi-platform monorepo with `.claude-plugin/` at root, **do not add the `gemini-cli-extension` topic** until the owner decides whether to expose a root `gemini-extension.json` or publish a dedicated thin mirror repo `rtio/rapadura-gemini-extension`.
+`geminicli.com/extensions` auto-indexes public GitHub repositories that expose [`gemini-extension.json`](../../gemini-extension.json) at repository root **and** carry the GitHub topic `gemini-cli-extension`.
+
+- Root [`gemini-extension.json`](../../gemini-extension.json) configures both `rapadura` (`/mcp`, scope `mcp`) and `rapadura-pages` (`/mcp/pages`, scope `pages`) to match both root skills under `skills/`.
+- [`platforms/gemini/rapadura/`](rapadura/gemini-extension.json) (packaged in `rapadura-gemini-vX.Y.Z.tar.gz`) remains the standalone `/mcp` Sites bundle with `rapadura-sites` alone.
+
+**Required owner step after merging root `gemini-extension.json` to `main`:** add and verify the `gemini-cli-extension` topic so automatic `geminicli.com/extensions` indexing begins:
+
+```bash
+gh repo edit rtio/rapadura-directory --add-topic gemini-cli-extension
+gh repo view rtio/rapadura-directory --json repositoryTopics
+```
 
 ## 2. Gemini Web & Workspace / Enterprise
 

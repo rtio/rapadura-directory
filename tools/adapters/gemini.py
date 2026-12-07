@@ -11,26 +11,52 @@ from tools.catalog import Catalog, dump_json
 def generate(catalog: Catalog, root: Path) -> dict[Path, bytes]:
     brand = catalog.brand
     mcp_svc = catalog.service("mcp")
+    pages_svc = catalog.service("pages")
     mcp_url = catalog.service_url(mcp_svc)
+    pages_url = catalog.service_url(pages_svc)
 
     ext_dir = root / "platforms" / "gemini" / "rapadura"
     outputs: dict[Path, bytes] = {}
 
+    mcp_server_entry = {
+        "httpUrl": mcp_url,
+        "authProviderType": "oauth",
+        "oauth": {
+            "scopes": [mcp_svc["oauthScope"]],
+        },
+        "timeout": 30000,
+    }
+    pages_server_entry = {
+        "httpUrl": pages_url,
+        "authProviderType": "oauth",
+        "oauth": {
+            "scopes": [pages_svc["oauthScope"]],
+        },
+        "timeout": 30000,
+    }
+    manifest_base = {
+        "name": brand["name"],
+        "version": brand["version"],
+        "description": mcp_svc["description"],
+    }
+
     outputs[ext_dir / "gemini-extension.json"] = dump_json(
         {
-            "name": brand["name"],
-            "version": brand["version"],
-            "description": mcp_svc["description"],
+            **manifest_base,
             "contextFileName": "GEMINI.md",
             "mcpServers": {
-                "rapadura": {
-                    "httpUrl": mcp_url,
-                    "authProviderType": "oauth",
-                    "oauth": {
-                        "scopes": [mcp_svc["oauthScope"]],
-                    },
-                    "timeout": 30000,
-                }
+                "rapadura": mcp_server_entry,
+            },
+        }
+    )
+
+    outputs[root / "gemini-extension.json"] = dump_json(
+        {
+            **manifest_base,
+            "contextFileName": "platforms/gemini/rapadura/GEMINI.md",
+            "mcpServers": {
+                "rapadura": mcp_server_entry,
+                "rapadura-pages": pages_server_entry,
             },
         }
     )

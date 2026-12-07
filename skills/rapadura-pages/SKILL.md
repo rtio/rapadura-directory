@@ -8,7 +8,7 @@ license: MIT
 compatibility: Works with remote Streamable HTTP MCP clients connected to https://agents.rapadura.net/mcp/pages via OAuth 2.1 (scope pages).
 metadata:
   author: Rapadura Network
-  version: "0.1.3"
+  version: "0.1.4"
   homepage: https://rapadura.net
 ---
 

@@ -22,7 +22,7 @@ def generate(catalog: Catalog, root: Path) -> dict[Path, bytes]:
         "description": mcp_svc["description"],
         "category": "deployment",
         "homepage": brand["websiteURL"],
-        "keywords": [*brand["keywords"], "domains", "static-sites"],
+        "keywords": ["rapadura", "rapadura pages", "rapadura sites", "rapadura.space"],
         "domains": ["rapadura.net", "rapadura.space", "agents.rapadura.net"],
     }
 
