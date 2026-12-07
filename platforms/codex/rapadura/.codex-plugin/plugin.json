@@ -1,0 +1,17 @@
+{
+  "schema_version": "v1",
+  "name": "rapadura",
+  "display_name": "Rapadura",
+  "description": "Publish, inspect, roll back, and manage static hotsites, custom domains, and versions on Rapadura.",
+  "version": "0.1.3",
+  "author": "Rapadura Network",
+  "extensions": {
+    "com.openai": {
+      "presentation": {
+        "icon": "assets/icon.png",
+        "category": "Developer Tools"
+      },
+      "mcp_servers": "./.mcp.json"
+    }
+  }
+}

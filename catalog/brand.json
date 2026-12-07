@@ -1,0 +1,34 @@
+{
+  "name": "rapadura",
+  "displayName": "Rapadura",
+  "developerName": "Rapadura Network",
+  "version": "0.1.3",
+  "license": "MIT",
+  "contactEmail": "r@rapadura.net",
+  "category": "Developer Tools",
+  "shortDescription": "Publish static Rapadura pages",
+  "longDescription": "Publish and find your public static pages on Rapadura Network. Cards in the chat follow a publish until it is live, show a page with a link to open it, and list your pages with the site slots and storage you use. Requires an approved Rapadura account with active PHPcomRapadura GitHub organization membership. An empty hostname reservation consumes a site quota slot even before any version is published, so used site slots can exceed the count of published pages shown by list_pages.",
+  "memberAccessNote": "Requires an approved Rapadura Network account with active membership in the PHPcomRapadura GitHub organization. Request access at r@rapadura.net.",
+  "websiteURL": "https://rapadura.net",
+  "docsURL": "https://agents.rapadura.net/docs",
+  "privacyPolicyURL": "https://rapadura.net/privacy",
+  "termsOfServiceURL": "https://rapadura.net/terms",
+  "repositoryURL": "https://github.com/rtio/rapadura-directory",
+  "repositoryId": "1485988391",
+  "gatewayURL": "https://agents.rapadura.net",
+  "iconURL": "https://rapadura.net/_landing/favicon.svg",
+  "iconFiles": {
+    "1024": "assets/rapadura-icon-1024.png",
+    "512": "assets/rapadura-icon-512.png",
+    "192": "assets/rapadura-icon-192.png",
+    "outline32": "assets/rapadura-icon-outline-32.png",
+    "svg": "assets/rapadura-icon.svg"
+  },
+  "keywords": [
+    "rapadura",
+    "static-pages",
+    "hosting",
+    "publishing",
+    "mcp"
+  ]
+}

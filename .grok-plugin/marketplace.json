@@ -1,0 +1,30 @@
+{
+  "name": "rapadura",
+  "description": "Rapadura Network plugin marketplace for Grok Build and Grok Bot.",
+  "owner": {
+    "name": "Rapadura Network"
+  },
+  "plugins": [
+    {
+      "name": "rapadura",
+      "description": "Publish, inspect, roll back, and manage static hotsites, custom domains, and versions on Rapadura.",
+      "category": "deployment",
+      "homepage": "https://rapadura.net",
+      "keywords": [
+        "rapadura",
+        "static-pages",
+        "hosting",
+        "publishing",
+        "mcp",
+        "domains",
+        "static-sites"
+      ],
+      "domains": [
+        "rapadura.net",
+        "rapadura.space",
+        "agents.rapadura.net"
+      ],
+      "source": "./platforms/grok/rapadura"
+    }
+  ]
+}

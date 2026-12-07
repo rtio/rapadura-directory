@@ -1,0 +1,26 @@
+{
+  "name": "rapadura-sites",
+  "version": "0.1.3",
+  "description": "Publish, inspect, roll back, and manage static hotsites, custom domains, and versions on Rapadura Network via /mcp.",
+  "author": {
+    "name": "Rapadura Network",
+    "email": "r@rapadura.net",
+    "url": "https://rapadura.net"
+  },
+  "homepage": "https://rapadura.net",
+  "supportUrl": "https://agents.rapadura.net/docs/agents.md",
+  "documentationUrl": "https://agents.rapadura.net/docs/agents.md",
+  "privacyPolicyUrl": "https://rapadura.net/privacy",
+  "repository": "https://github.com/rtio/rapadura-directory",
+  "license": "MIT",
+  "keywords": [
+    "rapadura",
+    "static-pages",
+    "hosting",
+    "publishing",
+    "mcp",
+    "domains",
+    "rollback"
+  ],
+  "icon": ".claude-plugin/icon.png"
+}

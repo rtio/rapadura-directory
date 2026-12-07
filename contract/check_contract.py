@@ -1,15 +1,10 @@
 #!/usr/bin/env python3
 """Check that the live gateway still serves what the directory packages assume.
 
-Discovery only: no token, no tools/list answer. The gateway origin comes from
-chatgpt/listing.json and the OAuth scope from chatgpt/mcp.template.json, the
-same values the ChatGPT package is built from. Three things are checked:
-
-1. the protected-resource metadata of /mcp/pages (resource, server, scope);
-2. the authorization-server metadata (issuer, endpoints on the gateway,
-   dynamic registration, PKCE S256, RFC 9207 iss, the scope);
-3. an anonymous call to /mcp/pages is refused with 401 and a challenge that
-   points at (1), which is how ChatGPT and Claude find the OAuth flow.
+Discovery only: no token, no tools/list answer. By default, checks every public
+service declared in catalog/services.json (/mcp/pages and /mcp) plus the shared
+gatewayURL from chatgpt/listing.json. Passing --listing/--template without
+--services checks that single legacy endpoint/scope pair cleanly.
 
 Exit 0 when the contract holds, 1 when it is broken, 2 when the check could
 not run (the gateway unreachable, a document missing or not JSON).
@@ -25,6 +20,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 LISTING = ROOT / "chatgpt/listing.json"
 MCP_TEMPLATE = ROOT / "chatgpt/mcp.template.json"
+SERVICES = ROOT / "catalog/services.json"
+BRAND = ROOT / "catalog/brand.json"
 TIMEOUT_SECONDS = 15
 MAX_BODY_BYTES = 1 << 20
 
@@ -72,21 +69,10 @@ def listed(document, field):
     return value if isinstance(value, list) else []
 
 
-def check(gateway, scope, fetch):
-    """Return the contract's problems; an empty list means it holds."""
+def check_auth_server(gateway, required_scopes, fetch):
+    """Validate /.well-known/oauth-authorization-server once for the gateway."""
     gateway = gateway.rstrip("/")
-    resource = gateway + "/mcp/pages"
-    resource_metadata_url = gateway + "/.well-known/oauth-protected-resource/mcp/pages"
     problems = []
-
-    resource_metadata = get_json(fetch, resource_metadata_url)
-    if resource_metadata.get("resource") != resource:
-        problems.append(f"protected resource is {resource_metadata.get('resource')!r}, want {resource!r}")
-    if gateway not in listed(resource_metadata, "authorization_servers"):
-        problems.append(f"authorization_servers do not name {gateway!r}")
-    if scope not in listed(resource_metadata, "scopes_supported"):
-        problems.append(f"resource metadata does not list scope {scope!r}")
-
     server = get_json(fetch, gateway + "/.well-known/oauth-authorization-server")
     if server.get("issuer") != gateway:
         problems.append(f"issuer is {server.get('issuer')!r}, want {gateway!r}")
@@ -103,16 +89,67 @@ def check(gateway, scope, fetch):
         problems.append("code_challenge_methods_supported lacks S256")
     if server.get("authorization_response_iss_parameter_supported") is not True:
         problems.append("authorization_response_iss_parameter_supported is not true")
-    if scope not in listed(server, "scopes_supported"):
-        problems.append(f"authorization server does not list scope {scope!r}")
+    server_scopes = listed(server, "scopes_supported")
+    for scope in required_scopes:
+        if scope not in server_scopes:
+            problems.append(f"authorization server does not list scope {scope!r}")
+    return problems
+
+
+def check_service_endpoint(gateway, service, fetch):
+    """Validate protected-resource metadata and anonymous 401 challenge for one service."""
+    gateway = gateway.rstrip("/")
+    endpoint_path = service["endpointPath"]
+    prm_path = service["resourceMetadataPath"]
+    scope = service["oauthScope"]
+
+    resource = gateway + endpoint_path
+    resource_metadata_url = gateway + prm_path
+    problems = []
+
+    resource_metadata = get_json(fetch, resource_metadata_url)
+    if resource_metadata.get("resource") != resource:
+        problems.append(
+            f"{endpoint_path}: protected resource is {resource_metadata.get('resource')!r}, want {resource!r}"
+        )
+    if gateway not in listed(resource_metadata, "authorization_servers"):
+        problems.append(f"{endpoint_path}: authorization_servers do not name {gateway!r}")
+    if scope not in listed(resource_metadata, "scopes_supported"):
+        problems.append(f"{endpoint_path}: resource metadata does not list scope {scope!r}")
 
     status, headers, _ = fetch("POST", resource, {"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
     if status != 401:
-        problems.append(f"anonymous POST {resource}: status {status}, want 401")
+        problems.append(f"{endpoint_path}: anonymous POST {resource}: status {status}, want 401")
     else:
         challenge = headers.get("www-authenticate", "")
         if not challenge.lower().startswith("bearer") or f'resource_metadata="{resource_metadata_url}"' not in challenge:
-            problems.append(f"WWW-Authenticate {challenge!r} does not point at {resource_metadata_url}")
+            problems.append(f"{endpoint_path}: WWW-Authenticate {challenge!r} does not point at {resource_metadata_url}")
+    return problems
+
+
+def check(gateway, scope, fetch):
+    """Legacy single-service check for /mcp/pages."""
+    gateway = gateway.rstrip("/")
+    service = {
+        "endpointPath": "/mcp/pages",
+        "resourceMetadataPath": "/.well-known/oauth-protected-resource/mcp/pages",
+        "oauthScope": scope,
+    }
+    problems = check_service_endpoint(gateway, service, fetch)
+    problems.extend(check_auth_server(gateway, [scope], fetch))
+    return problems
+
+
+def check_services(gateway, services, fetch):
+    """Check every declared service endpoint plus shared OAuth authorization server metadata."""
+    problems = []
+    required_scopes = []
+    for svc in services:
+        problems.extend(check_service_endpoint(gateway, svc, fetch))
+        for scope in svc.get("oauthScopesSupported", [svc["oauthScope"]]):
+            if scope not in required_scopes:
+                required_scopes.append(scope)
+    problems.extend(check_auth_server(gateway, required_scopes, fetch))
     return problems
 
 
@@ -125,14 +162,37 @@ def load_inputs(listing_path, template_path):
     return listing["gatewayURL"], scopes[0]
 
 
+def load_service_inputs(services_path, brand_path):
+    brand = json.loads(Path(brand_path).read_text(encoding="utf-8"))
+    services = json.loads(Path(services_path).read_text(encoding="utf-8"))
+    if not isinstance(services, list) or not services:
+        raise ContractError("catalog/services.json must be a non-empty list")
+    return brand["gatewayURL"], services
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--listing", default=str(LISTING), help="listing config holding gatewayURL")
-    parser.add_argument("--template", default=str(MCP_TEMPLATE), help="mcp.json template holding the scope")
+    parser.add_argument("--listing", help="listing config holding gatewayURL (single-service mode)")
+    parser.add_argument("--template", help="mcp.json template holding the scope (single-service mode)")
+    parser.add_argument("--services", help="catalog/services.json path for multi-service checking")
+    parser.add_argument("--brand", default=str(BRAND), help="catalog/brand.json path holding gatewayURL")
     args = parser.parse_args(argv)
     try:
-        gateway, scope = load_inputs(args.listing, args.template)
-        problems = check(gateway, scope, http_fetch)
+        if args.listing or args.template:
+            gateway, scope = load_inputs(args.listing or str(LISTING), args.template or str(MCP_TEMPLATE))
+            problems = check(gateway, scope, http_fetch)
+            summary = f"{gateway.rstrip('/')}/mcp/pages, scope {scope}"
+        else:
+            services_path = Path(args.services) if args.services else SERVICES
+            if services_path.is_file():
+                gateway, services = load_service_inputs(services_path, args.brand)
+                problems = check_services(gateway, services, http_fetch)
+                names = ", ".join(f"{s['endpointPath']}({s['oauthScope']})" for s in services)
+                summary = f"{gateway.rstrip('/')} [{names}]"
+            else:
+                gateway, scope = load_inputs(LISTING, MCP_TEMPLATE)
+                problems = check(gateway, scope, http_fetch)
+                summary = f"{gateway.rstrip('/')}/mcp/pages, scope {scope}"
     except (OSError, ValueError, KeyError, TypeError, ContractError) as error:
         print(f"contract check failed: {error}", file=sys.stderr)
         return 2
@@ -140,7 +200,7 @@ def main(argv=None):
         print(f"contract broken: {problem}", file=sys.stderr)
     if problems:
         return 1
-    print(f"contract ok: {gateway.rstrip('/')}/mcp/pages, scope {scope}")
+    print(f"contract ok: {summary}")
     return 0
 
 

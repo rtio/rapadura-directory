@@ -1,0 +1,17 @@
+{
+  "name": "rapadura",
+  "owner": {
+    "name": "Rapadura Network",
+    "email": "r@rapadura.net"
+  },
+  "metadata": {
+    "description": "Rapadura Network plugins, MCP connectors, and Agent Skills for Cursor."
+  },
+  "plugins": [
+    {
+      "name": "rapadura",
+      "source": "platforms/cursor/rapadura",
+      "description": "Publish, inspect, roll back, and manage static hotsites, custom domains, and versions on Rapadura."
+    }
+  ]
+}

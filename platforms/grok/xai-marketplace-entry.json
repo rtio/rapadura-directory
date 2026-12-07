@@ -1,0 +1,26 @@
+{
+  "name": "rapadura",
+  "description": "Publish, inspect, roll back, and manage static hotsites, custom domains, and versions on Rapadura.",
+  "category": "deployment",
+  "homepage": "https://rapadura.net",
+  "keywords": [
+    "rapadura",
+    "static-pages",
+    "hosting",
+    "publishing",
+    "mcp",
+    "domains",
+    "static-sites"
+  ],
+  "domains": [
+    "rapadura.net",
+    "rapadura.space",
+    "agents.rapadura.net"
+  ],
+  "source": {
+    "source": "url",
+    "url": "https://github.com/rtio/rapadura-directory.git",
+    "path": "platforms/grok/rapadura",
+    "sha": "REPLACE_WITH_40_CHAR_MAIN_COMMIT_SHA"
+  }
+}

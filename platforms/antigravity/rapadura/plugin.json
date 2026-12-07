@@ -1,0 +1,29 @@
+{
+  "name": "rapadura",
+  "displayName": "Rapadura",
+  "version": "0.1.3",
+  "description": "Publish, inspect, roll back, and manage static hotsites, custom domains, and versions on Rapadura.",
+  "logo": "assets/icon.svg",
+  "suggestedPrompts": [
+    "Show my Rapadura identity and site quota limits",
+    "List my Rapadura static hotsites",
+    "Publish this build directory to my Rapadura site"
+  ],
+  "keywords": [
+    "rapadura",
+    "static-pages",
+    "hosting",
+    "publishing",
+    "mcp"
+  ],
+  "author": {
+    "name": "Rapadura Network",
+    "url": "https://rapadura.net"
+  },
+  "homepage": "https://rapadura.net",
+  "repository": "https://github.com/rtio/rapadura-directory",
+  "license": "MIT",
+  "skills": [
+    "./skills"
+  ]
+}

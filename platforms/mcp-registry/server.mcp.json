@@ -1,0 +1,28 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "net.rapadura/mcp",
+  "title": "Rapadura Static Hosting & Sites",
+  "description": "Publish, inspect, roll back, and manage static hotsites, custom domains, and versions on Rapadura.",
+  "version": "0.1.3",
+  "websiteUrl": "https://rapadura.net",
+  "repository": {
+    "url": "https://github.com/rtio/rapadura-directory",
+    "source": "github",
+    "id": "1485988391"
+  },
+  "icons": [
+    {
+      "src": "https://rapadura.net/_landing/favicon.svg",
+      "mimeType": "image/svg+xml",
+      "sizes": [
+        "any"
+      ]
+    }
+  ],
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://agents.rapadura.net/mcp"
+    }
+  ]
+}

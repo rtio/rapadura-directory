@@ -2,20 +2,20 @@
 
 ## One server, several listings
 
-Every client—today ChatGPT, Codex, and Claude, and tomorrow future assistant directories such as Grokbot, Muse, Antigravity, and others—talks to the same server: the gateway's MCP endpoint for pages.
+Every client talks to the same hosted gateway (`https://agents.rapadura.net`, served by `rtio/rapadura`) across two public member endpoints using OAuth 2.1 with Dynamic Client Registration and PKCE `S256`:
 
 ```
-ChatGPT / Codex ──┐
-Claude (web)      ├──>  https://agents.rapadura.net/mcp/pages   (rtio/rapadura, gateway)
-Claude Code       │        OAuth 2.1: dynamic registration, PKCE S256, scope "pages"
-Future players ───┘
+ChatGPT / Codex / Dots / Claude Web / Duet / M365 / Muse ─> /mcp/pages  (scope "pages", 7 tools + MCP Apps cards)
+Cursor / Claude Code / Grok / Gemini CLI / Antigravity /  ─> /mcp        (scope "mcp", 20 site, domain & version tools)
+Copilot / VS Code / Muse Code / Windsurf / Zed / OpenCode
 ```
 
-Every listing in this repository is a pointer to that endpoint plus the words a marketplace shows around it.
+A single structured catalog (`catalog/brand.json`, `catalog/services.json`, `catalog/platforms.json`) plus shared Agent Skills (`skills/`) drives every platform manifest, client config, Official MCP Registry `server.*.json`, deeplink, and [compatibility-matrix.md](compatibility-matrix.md) via `tools/adapters/` and `python3 tools/generate.py`:
 
-- **ChatGPT package** (`chatgpt/`): `plugin.json` (name, copy, prompts, legal URLs), `mcp.json` (the URL, `oauth` with `dcr`, base scope `pages`) and the logo, zipped. The OpenAI Plugins directory serves ChatGPT and Codex.
-- **Claude plugin** (`claude/plugin/`): `.claude-plugin/plugin.json`, an `.mcp.json` with one `http` server at the same URL (no headers, no credentials) and the icon. It is listed twice: in this repository's own Claude Code marketplace, and in the Claude directory as a plugin bundle.
-- **Claude connector**: a portal entry with the same URL. Its field map is `claude/submission.md`.
+- **ChatGPT package** (`chatgpt/`): `plugin.json`, `mcp.json` (`oauth` + `dcr`, base scope `pages`, explicit OAuth endpoints), and logo, zipped for OpenAI Plugins (ChatGPT, Codex & Dots).
+- **Claude plugin** (`claude/plugin/`) & **Claude Code marketplace** (`.claude-plugin/marketplace.json`): `rapadura` (`/mcp/pages`, submitted to Claude Directory as a plugin bundle + used by Claude Duet) and `rapadura-sites` (`/mcp`, installable immediately in Claude Code).
+- **Claude connector**: portal entry pointing at `https://agents.rapadura.net/mcp/pages`. Its field map is `claude/submission.md`.
+- **Platform bundles & configs** (`platforms/`): Cursor (`.cursor-plugin/` + `.mdc` + `cursor://`), Codex (`.agents/plugins/` + `.codex-plugin/`), Grok (`.grok-plugin/` + `xai-org/plugin-marketplace` entry), Gemini CLI (`gemini-extension.json`), Google Antigravity (`plugin.json` + `mcp_config.json`), GitHub Copilot & VS Code (Agent Plugins 1.0 + `vscode:` deeplinks), Microsoft 365 Copilot (`RemoteMCPServer`), Meta Muse (`muse-code-settings.json` + `platform.muse.ai` kit), Official MCP Registry (`server.*.json`), and universal clients (`platforms/clients/`).
 
 None of them contains a tool. The clients read tools and in-chat views from the server when they connect, while directory portals differ in whether they follow git, require a manual upload, or are form-managed:
 
@@ -29,15 +29,15 @@ Separate from the public directories, the **Claude Code marketplace** (this repo
 
 ## The contract
 
-The listings assume three things about the server. If the gateway changes any of them, the listings go stale and nothing in rapadura's own tests would say so:
+The listings assume three things about each gateway service listed in `catalog/services.json` (`/mcp/pages` and `/mcp`). If the gateway changes any of them, the listings go stale and nothing in rapadura's own tests would say so:
 
-1. `/.well-known/oauth-protected-resource/mcp/pages` names the resource `…/mcp/pages`, this gateway as its authorization server, and the scope `pages`.
-2. `/.well-known/oauth-authorization-server` has this gateway as issuer, exact `/oauth/authorize`, `/oauth/token`, and `/oauth/register` endpoints derived from `gatewayURL` (dynamic registration), `S256`, `iss` in the response, and the scope `pages`.
-3. An anonymous call to `/mcp/pages` gets `401` with `WWW-Authenticate: Bearer … resource_metadata="…/.well-known/oauth-protected-resource/mcp/pages"`. That challenge is how ChatGPT and Claude find the sign-in flow.
+1. `resourceMetadataPath` (`/.well-known/oauth-protected-resource/mcp/pages` and `/.well-known/oauth-protected-resource/mcp`) names the resource URL, this gateway as its authorization server, and the expected `oauthScope`.
+2. `/.well-known/oauth-authorization-server` has this gateway as issuer, exact `/oauth/authorize`, `/oauth/token`, and `/oauth/register` endpoints derived from `gatewayURL` (dynamic registration), `S256`, `iss` in the response, and every supported scope declared in `oauthScopesSupported`.
+3. An anonymous call to each endpoint gets `401` with `WWW-Authenticate: Bearer … resource_metadata="…/.well-known/oauth-protected-resource/…"`. That challenge is how ChatGPT, Claude, Cursor, VS Code, Codex, Grok, Gemini CLI, and other MCP clients discover OAuth automatically.
 
-`contract/check_contract.py` checks exactly that against production. It reads the gateway from `chatgpt/listing.json` and the scope from `chatgpt/mcp.template.json`, the same files the package is built from. It runs on every change, on every release, and daily, because the gateway changes in another repository.
+`contract/check_contract.py` verifies every service in `catalog/services.json` against live production on every push, PR, release, and daily at `09:17 UTC`. (When `--services` is disabled, `--listing` and `--template` still test `/mcp/pages` standalone.)
 
-It uses discovery only, on purpose. Listing the tools would need a signed-in token, which means a reviewer credential stored in CI. In exchange, the check cannot see tool names. The gateway's side of that is rapadura's `TestPagesToolContract`, which pins the seven tools and their annotations.
+It uses discovery only, on purpose. Listing tools would need a signed-in token, which means storing a credential in CI. In exchange, the check cannot inspect live tool names; gateway tests in `rtio/rapadura` (`TestPagesToolContract`) enforce the server's tool schemas directly.
 
 | Exit | Meaning |
 |---|---|
@@ -61,10 +61,11 @@ Each package names the same facts in its own file. `tests/consistency_test.py` f
 
 | Job | What it proves |
 |---|---|
-| `test` | The builder, contract and consistency tests |
-| `claude-plugin` | `claude plugin validate --profile directory --strict` on the plugin (the directory's own submission checks), and `--strict` on the marketplace. Claude Code is pinned in `CLAUDE_CODE_VERSION`. |
-| `chatgpt-package` | Builds `dist/rapadura-chatgpt-ci.zip` strictly from `chatgpt/listing.json` (without `--allow-synthetic`) and uploads it as a 7-day CI preview artifact, catching placeholders, metadata regressions, or broken assets on every change. |
-| `contract` | The live contract above |
+| `test` | The ChatGPT builder, multi-service contract checks, cross-package consistency tests, screenshot checks, and `tools/tests/` (catalog, icons, generator, validator, packager, extensibility) |
+| `generate-and-validate` | Zero icon drift (`build_icons.py --check`), zero catalog/platform drift (`generate.py --check`), strict schema/skill/deeplink/privacy validation (`validate.py`), and valid relative Markdown links |
+| `claude-plugin` | `claude plugin validate --profile directory --strict` on `claude/plugin`, `--strict` on `platforms/claude-code/rapadura-sites`, and `--strict` on the marketplace (pinned via `CLAUDE_CODE_VERSION`) |
+| `chatgpt-package` | Builds `dist/rapadura-chatgpt-ci.zip` strictly without `--allow-synthetic` and builds all deterministic `tools/build_packages.py` archives, uploading them as 7-day CI artifacts |
+| `contract` | Live discovery contract across both `/mcp/pages` and `/mcp` |
 
 `release.yml`: on a `vX.Y.Z` tag. See [releasing.md](releasing.md).
 
@@ -72,4 +73,4 @@ Each package names the same facts in its own file. `tests/consistency_test.py` f
 
 OpenAI documents no API or CLI for the Plugins directory. Each package version is a ZIP uploaded in the dashboard, checked, reviewed and then published. CI produces the exact ZIP and stops there. The Claude directory plugin bundle, by contrast, follows the `release` branch of this public repository so CI can publish commits to it, while the Claude MCP connector is form-managed in the portal (`/directory/manage/rapadura/edit`).
 
-To add another assistant directory or marketplace (such as Grokbot, Muse, or Antigravity), follow [adding-a-directory.md](adding-a-directory.md).
+To add a new Rapadura MCP service or onboard a new AI platform (keeping everything driven cleanly from `catalog/` and `skills/`), follow [adding-a-directory.md](adding-a-directory.md). For platform coverage and blockers, see [compatibility-matrix.md](compatibility-matrix.md) and [unsupported-platforms.md](unsupported-platforms.md).
