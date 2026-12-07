@@ -1,9 +1,8 @@
 name: ci
 
-# Every change: the tests, the Claude plugin and marketplace validation, a
-# preview of the ChatGPT package, and the live contract check. Daily as well,
-# because the gateway changes in rtio/rapadura and a break there must show up
-# here even when this repository is quiet.
+# Every change: unit tests, generated catalog/icon drift checks, schema validation,
+# Claude plugin/marketplace validation, strict package builds, and live contract checks.
+# Daily at 09:17 UTC as well so upstream gateway drift shows up immediately.
 on:
   push:
     branches: [main]
@@ -34,6 +33,44 @@ jobs:
         run: python3 -m unittest discover -s contract -p '*_test.py' -v
       - name: Packages agree with each other
         run: python3 -m unittest discover -s tests -p '*_test.py' -v
+      - name: Monorepo catalog, tools, and extensibility
+        run: python3 -m unittest discover -s tools/tests -p '*_test.py' -v
+
+  generate-and-validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Derived icon assets match canonical source
+        run: python3 tools/build_icons.py --check
+      - name: Generated platform manifests match catalog
+        run: python3 tools/generate.py --check
+      - name: Strict schema, skill, deeplink, and privacy validation
+        run: python3 tools/validate.py
+      - name: Relative Markdown links resolve
+        run: |
+          python3 -c '
+          import re
+          from pathlib import Path
+          root = Path(".")
+          link_re = re.compile(r"\[[^\]]+\]\(([^)]+)\)")
+          broken = []
+          for f in sorted(root.rglob("*.md")):
+              text = f.read_text(encoding="utf-8")
+              for m in link_re.finditer(text):
+                  target = m.group(1).strip()
+                  if target.startswith(("http://", "https://", "mailto:", "#")):
+                      continue
+                  path_part = target.split("#", 1)[0]
+                  if not path_part:
+                      continue
+                  if not (f.parent / path_part).resolve().exists():
+                      broken.append((str(f), target))
+          if broken:
+              for src, dst in broken:
+                  print(f"broken relative link in {src}: {dst}")
+              raise SystemExit(1)
+          '
 
   claude-plugin:
     runs-on: ubuntu-24.04
@@ -42,10 +79,14 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install Claude Code
         run: npm install --global --no-fund --no-audit "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"
-      - name: Plugin passes the Claude directory's checks
+      - name: Directory plugin passes strict checks
         env:
           DISABLE_AUTOUPDATER: "1"
         run: claude plugin validate --profile directory --strict claude/plugin
+      - name: Rapadura Sites plugin passes strict checks
+        env:
+          DISABLE_AUTOUPDATER: "1"
+        run: claude plugin validate --strict platforms/claude-code/rapadura-sites
       - name: Marketplace is valid
         env:
           DISABLE_AUTOUPDATER: "1"
@@ -56,15 +97,14 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
-      # chatgpt/listing.json is populated with verified public listing facts,
-      # so CI builds strictly without --allow-synthetic to catch placeholders,
-      # metadata regressions, or broken assets on every change.
       - name: Build strict ChatGPT package
         run: python3 chatgpt/build.py --config chatgpt/listing.json --output dist/rapadura-chatgpt-ci.zip
+      - name: Build deterministic multi-platform archives
+        run: python3 tools/build_packages.py --output-dir dist
       - uses: actions/upload-artifact@v4
         with:
-          name: rapadura-chatgpt-ci
-          path: dist/rapadura-chatgpt-ci.zip
+          name: rapadura-directory-packages-ci
+          path: dist/
           retention-days: 7
 
   contract:
@@ -72,5 +112,5 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
-      - name: Live /mcp/pages discovery contract
+      - name: Live /mcp/pages and /mcp discovery contract
         run: python3 contract/check_contract.py

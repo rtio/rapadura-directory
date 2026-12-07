@@ -43,30 +43,38 @@ Reviewer credentials go into the portal only, never into this repository.
 0. **Check the server ships what the listing says.** The listings describe the in-chat views, and the live contract check does not read view metadata or resources. Until the gateway serving `/mcp/pages` runs rapadura#759, #761 and #762 (the publish card, the page card, the pages view), do not release a listing that mentions them. Once it does, U-01 to U-06 of the review cases must pass against it before you tag. A failing case stops the release until it passes.
 
    U-02 is the one case production cannot set up: a held or a failed operation needs fault injection or a database edit there ([release-evidence/chatgpt.md](../release-evidence/chatgpt.md)), and neither is allowed for a release. Its gate is rapadura's automated coverage of the same deployed revision: `TestPagesMCPOperationStates` (the real `/mcp/pages` server's held and failed results) and `frontend/src/mcp-apps/PublishProgress.test.tsx` (the publish card on each). Both must be green on that revision. Run U-02 live as well only when the test account already has a held or a failed operation.
-1. **Bump the version** in both packages, in one pull request:
+1. **Bump the version** across the canonical catalog and manual package templates in one pull request:
+   - `catalog/brand.json` → `"version"`
    - `chatgpt/plugin.template.json` → `"version"`
    - `claude/plugin/.claude-plugin/plugin.json` → `"version"`
+   - Run `python3 tools/generate.py` so every generated platform manifest, MCP Registry `server.*.json`, skill metadata, and [compatibility-matrix.md](compatibility-matrix.md) updates together, then verify `python3 tools/validate.py`.
 
-   `tests/consistency_test.py` fails if they differ. Claude Code users upgrade only when this version changes.
+   `tests/consistency_test.py` and `tools/generate.py --check` fail if any version differs. Claude Code and native plugin clients upgrade only when this version changes.
 2. **Merge** the pull request once all GitHub Actions CI checks pass and code review (including CodeRabbit) approves.
 3. **Tag the merged commit** on `main`:
    ```bash
    git switch main && git pull --ff-only
    git tag v0.1.1 && git push origin v0.1.1
    ```
-4. **Watch `release.yml`.** It runs four jobs:
+4. **Watch `release.yml`.** It runs five jobs:
 
    | Job | What it does | Refuses when |
    |---|---|---|
-   | `verify` | Tests, plugin validation, live contract | The tag is not on `main`, or it does not match both versions |
+   | `verify` | Catalog/icon drift checks, schema validator, all unit tests, Claude plugin validation, multi-service live contract | The tag is not on `main`, or versions differ across `catalog/brand.json`, `chatgpt`, and `claude` |
    | `claude` | Fast-forwards `release` to the tag. The Claude directory picks it up. | `release` has commits the tag lacks: it never moves backwards or over a hand-made change |
    | `github-release` | Creates the GitHub Release, with the icon and the Claude field map attached | |
    | `chatgpt` | Builds `rapadura-chatgpt-vX.Y.Z.zip` strictly and attaches it | A placeholder is left in `listing.json` |
+   | `platform-packages` | Builds deterministic Gemini, Antigravity, Cursor, Copilot, and M365 Copilot archives + MCP Registry `server.*.json` and attaches them to the release | Drift or packaging errors |
 
-5. **Finish ChatGPT by hand.** Download `rapadura-chatgpt-vX.Y.Z.zip` from the GitHub Release. At https://platform.openai.com/plugins choose the Rapadura plugin, then **Upload plugin to make changes** / **Upload new version**. Fix any findings the upload checks report, then **Submit for review**, and **Publish** once it is approved. Only one review can be open per plugin. (Changing the MCP URL of an existing OpenAI listing also requires OpenAI support.)
+5. **Finish ChatGPT by hand (owner action).** Download `rapadura-chatgpt-vX.Y.Z.zip` from the GitHub Release. At https://platform.openai.com/plugins choose the Rapadura plugin, then **Upload plugin to make changes** / **Upload new version**. Fix any findings the upload checks report, then **Submit for review**, and **Publish** once it is approved. Only one review can be open per plugin. (Changing the MCP URL of an existing OpenAI listing also requires OpenAI support.)
 6. **Check both Claude listings:**
    - **Plugin bundle:** Confirm Claude picked up the fast-forwarded `origin/release` commit (~every 6h, or click **Check for new commits**). With `Auto-publish: Yes`, later versions that pass checks publish or enter Anthropic review automatically (remember the listing icon stays locked from the first submit).
    - **MCP connector:** `/directory/manage/rapadura/edit` is form-managed, not git-tracked. If listing copy, icon, legal URLs, MCP URL, or OAuth scope changed, apply the edit in the portal manually (and see [After gateway-only tool changes](#after-gateway-only-tool-changes) below when tool schemas or descriptions change).
+7. **Other marketplaces (explicit owner approval required — never auto-submitted):**
+   - **Claude Code / Codex / Copilot CLI Git marketplaces:** Update automatically on merge/tag on `main`.
+   - **Official MCP Registry (`registry.modelcontextprotocol.io`):** Run `mcp-publisher publish platforms/mcp-registry/server.mcp.json` and `server.pages.json` when approved ([mcp-registry/submission.md](../platforms/mcp-registry/submission.md)).
+   - **Grok (`xai-org/plugin-marketplace`):** Update SHA in [`platforms/grok/xai-marketplace-entry.json`](../platforms/grok/xai-marketplace-entry.json) to the tagged `main` 40-char commit SHA and open PR when approved ([grok/submission.md](../platforms/grok/submission.md)).
+   - **Cursor / Meta Muse / M365 Copilot / Gemini / GitHub Copilot / ClawHub:** Follow each platform's `submission.md` only when approved by the owner.
 
 ## After gateway-only tool changes
 

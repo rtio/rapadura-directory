@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "rapadura": {
+      "type": "http",
+      "url": "https://agents.rapadura.net/mcp"
+    }
+  }
+}

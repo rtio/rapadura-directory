@@ -1,0 +1,45 @@
+{
+  "tools": [
+    {
+      "type": "mcp",
+      "server_label": "rapadura-pages",
+      "server_url": "https://agents.rapadura.net/mcp/pages",
+      "allowed_tools": [
+        "list_pages",
+        "get_page",
+        "publishing_options",
+        "reserve_page",
+        "publish_page",
+        "get_publish_status",
+        "list_publish_operations"
+      ]
+    },
+    {
+      "type": "mcp",
+      "server_label": "rapadura",
+      "server_url": "https://agents.rapadura.net/mcp",
+      "allowed_tools": [
+        "whoami",
+        "show_limits",
+        "list_zones",
+        "list_sites",
+        "show_site",
+        "create_site",
+        "publish_site",
+        "list_versions",
+        "rollback_site",
+        "delete_site",
+        "restore_site",
+        "site_logs",
+        "request_domain",
+        "list_domains",
+        "remove_domain",
+        "list_approvals",
+        "get_operation",
+        "list_operations",
+        "cancel_operation",
+        "plan_change"
+      ]
+    }
+  ]
+}

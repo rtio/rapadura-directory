@@ -1,0 +1,91 @@
+[
+  {
+    "id": "pages",
+    "name": "Rapadura Pages",
+    "registryName": "net.rapadura/pages",
+    "title": "Rapadura Pages",
+    "description": "Publish and inspect public static pages on Rapadura Network with interactive in-chat cards.",
+    "endpointPath": "/mcp/pages",
+    "resourceMetadataPath": "/.well-known/oauth-protected-resource/mcp/pages",
+    "oauthScope": "pages",
+    "oauthScopesSupported": [
+      "pages"
+    ],
+    "audience": "consumer-chat-directories",
+    "transport": "streamable-http",
+    "authModes": [
+      "oauth_dcr"
+    ],
+    "mcpApps": true,
+    "documentationURL": "https://agents.rapadura.net/docs/en/assistant-pages.html",
+    "tools": [
+      "list_pages",
+      "get_page",
+      "publishing_options",
+      "reserve_page",
+      "publish_page",
+      "get_publish_status",
+      "list_publish_operations"
+    ],
+    "uiViews": [
+      "ui://rapadura/publish-progress-v1.html",
+      "ui://rapadura/page-card-v1.html",
+      "ui://rapadura/pages-overview-v1.html"
+    ],
+    "skill": "rapadura-pages"
+  },
+  {
+    "id": "mcp",
+    "name": "Rapadura",
+    "registryName": "net.rapadura/mcp",
+    "title": "Rapadura Static Hosting & Sites",
+    "description": "Publish, inspect, roll back, and manage static hotsites, custom domains, and versions on Rapadura.",
+    "endpointPath": "/mcp",
+    "resourceMetadataPath": "/.well-known/oauth-protected-resource/mcp",
+    "oauthScope": "mcp",
+    "oauthScopesSupported": [
+      "mcp",
+      "mcp:read",
+      "mcp:publish",
+      "mcp:write",
+      "mcp:admin"
+    ],
+    "audience": "developer-ide-cli-agents",
+    "transport": "streamable-http",
+    "authModes": [
+      "oauth_dcr",
+      "agent_bearer_token"
+    ],
+    "localStdioCommand": [
+      "rapadura",
+      "mcp"
+    ],
+    "cliInstallURL": "https://agents.rapadura.net/install.sh",
+    "mcpApps": false,
+    "documentationURL": "https://agents.rapadura.net/docs/agents.md",
+    "tools": [
+      "whoami",
+      "show_limits",
+      "list_zones",
+      "list_sites",
+      "show_site",
+      "create_site",
+      "publish_site",
+      "list_versions",
+      "rollback_site",
+      "delete_site",
+      "restore_site",
+      "site_logs",
+      "request_domain",
+      "list_domains",
+      "remove_domain",
+      "list_approvals",
+      "get_operation",
+      "list_operations",
+      "cancel_operation",
+      "plan_change"
+    ],
+    "uiViews": [],
+    "skill": "rapadura-sites"
+  }
+]

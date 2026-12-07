@@ -1,0 +1,12 @@
+{
+  "context_servers": {
+    "rapadura-pages": {
+      "source": "custom",
+      "url": "https://agents.rapadura.net/mcp/pages"
+    },
+    "rapadura": {
+      "source": "custom",
+      "url": "https://agents.rapadura.net/mcp"
+    }
+  }
+}

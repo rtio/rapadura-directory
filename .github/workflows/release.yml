@@ -1,16 +1,8 @@
 name: release
 
-# A vX.Y.Z tag on main publishes both listings.
-#
-# claude:  fast-forwards the `release` branch to the tag. The Claude directory
-#          tracks that branch and picks up the commit (push webhook or its
-#          scheduled check). Plugin changes still pass Anthropic's review.
-# chatgpt: builds the ZIP strictly from chatgpt/listing.json and attaches it to
-#          the GitHub Release. OpenAI has no upload API: a person uploads the
-#          ZIP in the Plugins dashboard, submits it for review and publishes.
-#
-# The two publish independently after verify, so a ChatGPT listing still
-# waiting on owner facts does not hold back a Claude release.
+# A vX.Y.Z tag on main verifies everything, updates Claude's `release` branch,
+# and builds deterministic packages attached to the GitHub Release.
+# Nothing here auto-submits to external vendor portals without owner approval.
 on:
   push:
     tags: ["v*"]
@@ -39,28 +31,36 @@ jobs:
             echo "tag $GITHUB_REF_NAME is not on main; release from a merged commit" >&2
             exit 1
           fi
-      - name: Tag matches both package versions
+      - name: Tag matches catalog and both core package versions
         run: |
+          brand=$(python3 -c 'import json; print(json.load(open("catalog/brand.json"))["version"])')
           chatgpt=$(python3 -c 'import json; print(json.load(open("chatgpt/plugin.template.json"))["version"])')
           claude=$(python3 -c 'import json; print(json.load(open("claude/plugin/.claude-plugin/plugin.json"))["version"])')
-          if [ "v$chatgpt" != "$GITHUB_REF_NAME" ] || [ "v$claude" != "$GITHUB_REF_NAME" ]; then
-            echo "tag $GITHUB_REF_NAME, chatgpt/plugin.template.json $chatgpt, claude plugin $claude: all three must match" >&2
+          if [ "v$brand" != "$GITHUB_REF_NAME" ] || [ "v$chatgpt" != "$GITHUB_REF_NAME" ] || [ "v$claude" != "$GITHUB_REF_NAME" ]; then
+            echo "tag $GITHUB_REF_NAME, catalog $brand, chatgpt $chatgpt, claude $claude: all must match" >&2
             exit 1
           fi
+      - name: Catalog, icon, and schema checks
+        run: |
+          python3 tools/build_icons.py --check
+          python3 tools/generate.py --check
+          python3 tools/validate.py
       - name: Tests
         run: |
           python3 -m unittest discover -s chatgpt -p '*_test.py'
           python3 -m unittest discover -s contract -p '*_test.py'
           python3 -m unittest discover -s tests -p '*_test.py'
+          python3 -m unittest discover -s tools/tests -p '*_test.py'
       - name: Install Claude Code
         run: npm install --global --no-fund --no-audit "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"
-      - name: Claude plugin and marketplace
+      - name: Claude plugins and marketplace
         env:
           DISABLE_AUTOUPDATER: "1"
         run: |
           claude plugin validate --profile directory --strict claude/plugin
+          claude plugin validate --strict platforms/claude-code/rapadura-sites
           claude plugin validate --strict .
-      - name: Live /mcp/pages discovery contract
+      - name: Live /mcp/pages and /mcp discovery contract
         run: python3 contract/check_contract.py
 
   claude:
@@ -73,8 +73,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      # Fast-forward only: a release branch that moved by hand stops the
-      # release instead of being overwritten.
       - name: Publish to the Claude directory's tracked branch
         run: |
           if git rev-parse --verify --quiet origin/release >/dev/null &&
@@ -99,7 +97,9 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --generate-notes \
             assets/rapadura-icon-1024.png \
-            claude/submission.md
+            assets/rapadura-icon-512.png \
+            claude/submission.md \
+            docs/compatibility-matrix.md
 
   chatgpt:
     needs: [verify, github-release]
@@ -121,4 +121,29 @@ jobs:
             echo "### ChatGPT package ready"
             echo "Upload \`rapadura-chatgpt-$GITHUB_REF_NAME.zip\` from the release in https://platform.openai.com/plugins"
             echo "(\"Upload plugin to make changes\"), submit it for review, then publish. See docs/releasing.md."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  platform-packages:
+    needs: [verify, github-release]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build deterministic multi-platform archives
+        run: python3 tools/build_packages.py --output-dir dist
+      - name: Upload archives and MCP Registry server manifests to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "$GITHUB_REF_NAME" \
+            dist/* \
+            platforms/mcp-registry/server.pages.json \
+            platforms/mcp-registry/server.mcp.json
+      - name: Next manual steps (only on owner approval)
+        run: |
+          {
+            echo "### Multi-platform archives attached"
+            echo "See \`docs/compatibility-matrix.md\` and \`platforms/*/submission.md\` for owner-gated submission steps."
           } >> "$GITHUB_STEP_SUMMARY"

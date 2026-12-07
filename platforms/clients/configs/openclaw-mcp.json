@@ -1,0 +1,14 @@
+{
+  "mcp": {
+    "servers": {
+      "rapadura-pages": {
+        "transport": "streamable-http",
+        "url": "https://agents.rapadura.net/mcp/pages"
+      },
+      "rapadura": {
+        "transport": "streamable-http",
+        "url": "https://agents.rapadura.net/mcp"
+      }
+    }
+  }
+}

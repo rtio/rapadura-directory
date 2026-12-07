@@ -1,6 +1,6 @@
 {
   "name": "rapadura",
-  "description": "Rapadura's plugins for Claude: publish and find your static pages on Rapadura Network.",
+  "description": "Rapadura's plugins for Claude: publish and find your static pages and sites on Rapadura Network.",
   "owner": {
     "name": "Rapadura Network",
     "email": "r@rapadura.net",
@@ -10,7 +10,12 @@
     {
       "name": "rapadura",
       "source": "./claude/plugin",
-      "description": "Publish and find your public static pages on Rapadura Network."
+      "description": "Publish and inspect public static pages on Rapadura Network with interactive in-chat cards. (Claude Directory plugin bundle & connector channel.)"
+    },
+    {
+      "name": "rapadura-sites",
+      "source": "./platforms/claude-code/rapadura-sites",
+      "description": "Publish, inspect, roll back, and manage static hotsites, custom domains, and versions on Rapadura Network via /mcp."
     }
   ]
 }

@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "rapadura-pages": {
+      "serverUrl": "https://agents.rapadura.net/mcp/pages"
+    },
+    "rapadura": {
+      "serverUrl": "https://agents.rapadura.net/mcp"
+    }
+  }
+}

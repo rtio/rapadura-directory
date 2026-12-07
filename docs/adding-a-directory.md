@@ -1,18 +1,42 @@
-# Adding a new assistant directory
+# Extending services & adding a new assistant directory
 
-Use this playbook when adding Rapadura to a new assistant marketplace or directory—such as **Grokbot**, **Muse**, **Antigravity (Anti Gravity)**, or others.
+This repository is organized as a single-source-of-truth monorepo so adding either a **new Rapadura service** or a **new AI platform** takes minimal code and zero copy-paste drift.
 
-The repository already connects ChatGPT/Codex and Claude through [how-it-works.md](how-it-works.md) and [releasing.md](releasing.md). Every new directory follows the same pattern: point at the one shared server, automate every consistency check that can run without credentials, and document honestly where git stops and manual portal work starts.
+The repository connects ChatGPT/Codex, Claude, Cursor, Grok, Gemini, Antigravity, Copilot, VS Code, Microsoft 365 Copilot, Meta Muse, Official MCP Registry, Agent Skills, and universal MCP clients through [how-it-works.md](how-it-works.md) and [releasing.md](releasing.md).
 
-## Shared architecture (one server, N directories)
+## Shared architecture (one catalog, N platforms)
 
-Every assistant client talks to the same remote MCP endpoint:
+- **Gateway endpoints (`rtio/rapadura`):** Every assistant client talks to `https://agents.rapadura.net` using OAuth 2.1 (`dcr`, PKCE `S256`, RFC 9207 `iss`):
+  - `/mcp/pages` (scope `pages`, 7 tools + `ui://rapadura/*` MCP App views) for consumer chat directories
+  - `/mcp` (scope `mcp`, 20 static-site, domain, version, and operation tools) for developer IDEs, CLIs, and coding agents
+- **Single source of truth (`catalog/` & `skills/`):**
+  - `catalog/brand.json` holds version, URLs, legal links, and icon asset mappings.
+  - `catalog/services.json` defines every public Rapadura MCP service.
+  - `catalog/platforms.json` drives [`docs/compatibility-matrix.md`](compatibility-matrix.md) and existence/consistency checks.
+  - `skills/` holds canonical `agentskills.io` workflows (`SKILL.md` + `references/`).
+  - `tools/generate.py` and `tools/adapters/` project those inputs deterministically into platform bundles and configs under `platforms/`, `.agents/`, `.cursor-plugin/`, `.grok-plugin/`, and `.github/plugin/`.
 
-- **Endpoint:** `https://agents.rapadura.net/mcp/pages`
-- **Auth:** OAuth 2.1 with Dynamic Client Registration (`dcr`), PKCE `S256`, RFC 9207 `iss` parameter, and scope `pages` alone
-- **Tools & UI views:** 7 tools served from `rtio/rapadura` (plus optional `ui://rapadura/*-vN.html` MCP Apps views)
+This public repository holds **zero server code** and **zero secrets**.
 
-This public repository holds **zero server code** and **zero secrets**. Adding a new directory means adding that directory's packaging, field map, validation, and release automation here while keeping the gateway server shared.
+## Fast path: Adding a new Rapadura MCP service
+
+When `rtio/rapadura` launches a new hosted MCP service (for example `/mcp/<service>`):
+
+1. Append one entry to [`catalog/services.json`](../catalog/services.json) (`id`, `name`, `registryName`, `title`, `description`, `endpointPath`, `resourceMetadataPath`, `oauthScope`, `oauthScopesSupported`, `audience`, `transport`, `authModes`, `documentationURL`, `tools`, `skill`).
+2. Add the corresponding workflow skill under `skills/<skill-name>/SKILL.md` (strict `agentskills.io` frontmatter).
+3. Run `python3 tools/generate.py && python3 tools/validate.py`.
+   - `platforms/mcp-registry/server.<service>.json`, universal client configs (`platforms/clients/configs/`), `docs/compatibility-matrix.md`, and live `contract/check_contract.py` discovery checks automatically include the new service without modifying adapter code.
+4. Confirm `python3 contract/check_contract.py` passes against live production once deployed.
+
+## Fast path: Adding a new AI platform adapter
+
+When onboarding a new assistant marketplace or CLI/IDE client:
+
+1. Create `tools/adapters/<player>.py` implementing `generate(catalog, root) -> dict[Path, bytes]` using `catalog.brand`, `catalog.services`, `catalog.skill_files()`, and `catalog.asset_bytes()`. Register it in [`tools/adapters/registry.py`](../tools/adapters/registry.py).
+2. Add the platform entry to [`catalog/platforms.json`](../catalog/platforms.json) with all six matrix fields (integration type, status, capabilities, auth/onboarding, install/submission links, limitations/blockers) and referenced `artifacts`.
+3. Add a human submission/install guide at `platforms/<player>/submission.md` (explicitly gated on owner approval before external submission).
+4. Add schema & hygiene assertions to [`tools/validate.py`](../tools/validate.py) (and archive packaging to [`tools/build_packages.py`](../tools/build_packages.py) / [`.github/workflows/release.yml`](../.github/workflows/release.yml) if the platform consumes a `.zip` or `.tar.gz`).
+5. Run `python3 tools/generate.py && python3 tools/validate.py` and add CI validation checks cleanly.
 
 ## Step 1 — Classify the player's sync and update model
 
@@ -38,7 +62,7 @@ Once verified against the portal, document three questions for the new player in
 
 ## Step 2 — Repository files and invariants to add
 
-Create a self-contained directory `<player>/` (for example `grokbot/`, `muse/`, `antigravity/`) matching the existing channel layout:
+In this repo, new adapters go under `tools/adapters/<player>.py` generating `platforms/<player>/`, registered in [`tools/adapters/registry.py`](../tools/adapters/registry.py):
 
 1. **Channel overview (`<player>/README.md`):**
    - Purpose, build/validation commands, host confirmation/security behavior, verified repository facts, and an **Owner-only blockers** table where unverified items stay visibly blank (`____________________`) until portal verification is completed.

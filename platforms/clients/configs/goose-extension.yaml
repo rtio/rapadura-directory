@@ -1,0 +1,8 @@
+extensions:
+  rapadura:
+    name: Rapadura
+    type: streamable_http
+    enabled: true
+    uri: https://agents.rapadura.net/mcp
+    description: "Publish, inspect, roll back, and manage static hotsites, custom domains, and versions on Rapadura."
+    timeout: 300

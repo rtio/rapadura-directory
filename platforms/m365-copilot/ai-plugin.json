@@ -1,0 +1,28 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/copilot/plugin/v2.4/schema.json",
+  "schema_version": "v2.4",
+  "namespace": "rapaduraPages",
+  "name_for_human": "Rapadura Pages",
+  "description_for_human": "Publish and inspect public static pages on Rapadura Network with interactive in-chat cards.",
+  "runtimes": [
+    {
+      "type": "RemoteMCPServer",
+      "auth": {
+        "type": "OAuthPluginVault",
+        "reference_id": "${{OAUTH_CLIENT_REGISTRATION_ID}}"
+      },
+      "spec": {
+        "url": "https://agents.rapadura.net/mcp/pages"
+      },
+      "run_for_functions": [
+        "list_pages",
+        "get_page",
+        "publishing_options",
+        "reserve_page",
+        "publish_page",
+        "get_publish_status",
+        "list_publish_operations"
+      ]
+    }
+  ]
+}
