@@ -24,7 +24,7 @@ The MCP server points to `https://<gateway-origin>/mcp/pages`, uses only the `pa
 
 ## Schema compatibility gate
 
-Checked against OpenAI's Plugins documentation on 2026-11-27: OpenAI's plugin packaging guide (`plugins/build/plugins`, "Configure MCP authentication") and submission guide (`plugins/deploy/submission`, "Configure authentication for submission") still document `mcpServers.<name>.extensions["com.openai"].auth` on the MCP server (for `type: "oauth"`, `client.mode: "dcr"`, and `baseScopes: ["pages"]`), while the minimal `mcp.json` example in `plugins/deploy/submission` omits `extensions` (relying on endpoint OAuth discovery). However, the portable MCP schema at `https://agent-plugins.org/schemas/1.0.0/mcp.schema.json` still defines `streamableHttpServer` with `additionalProperties: false`, permitting only `type`, `url`, and `headers`; it rejects `mcpServers.rapadura.extensions`. `mcp.template.json` retains `extensions.com.openai.auth` (and `build_test.py` guards it) so OAuth configuration is never silently dropped; resolve whether OpenAI's live Plugins portal uploader expects `extensions.com.openai.auth` or discovery-only `mcp.json` with the package owner / OpenAI portal check before submission, and do not claim portable-schema validation until reconciled. The portable plugin schema (`plugin.schema.json`) permits the `extensions` container, but does not validate the contents of `extensions.com.openai`.
+Checked against OpenAI's Plugins documentation on 2026-12-07: OpenAI's plugin packaging guide (`plugins/build/plugins`, "Configure MCP authentication") and submission guide (`plugins/deploy/submission`, "Configure authentication for submission") still document `mcpServers.<name>.extensions["com.openai"].auth` on the MCP server (for `type: "oauth"`, `client.mode: "dcr"`, and `baseScopes: ["pages"]`), while the minimal `mcp.json` example in `plugins/deploy/submission` omits `extensions` (relying on endpoint OAuth discovery). However, the portable MCP schema at `https://agent-plugins.org/schemas/1.0.0/mcp.schema.json` still defines `streamableHttpServer` with `additionalProperties: false`, permitting only `type`, `url`, and `headers`; it rejects `mcpServers.rapadura.extensions`. `mcp.template.json` retains `extensions.com.openai.auth` (and `build_test.py` guards it) so OAuth configuration is never silently dropped; resolve whether OpenAI's live Plugins portal uploader expects `extensions.com.openai.auth` or discovery-only `mcp.json` with the package owner / OpenAI portal check before submission, and do not claim portable-schema validation until reconciled. The portable plugin schema (`plugin.schema.json`) permits the `extensions` container, but does not validate the contents of `extensions.com.openai`.
 
 ## Host and server confirmation behavior
 
@@ -47,6 +47,8 @@ Server-side controls enforced by the gateway in rtio/rapadura (`internal/mcpserv
 ### Verified repository facts
 
 - Service / publisher name in repo legal pages and UI: `Rapadura Network` (`landing/site/privacy.html`, `landing/site/terms.html`)
+- Public website URL: `https://rapadura.net` (live HTTP 200)
+- Public ChatGPT support / help page URL: `https://agents.rapadura.net/docs/en/chatgpt.html` (live HTTP 200; note `/docs/en/chatgpt` without `.html` returns 404)
 - Public privacy-policy URL: `https://rapadura.net/privacy` (`landing/site/privacy.html`)
 - Public terms URL: `https://rapadura.net/terms` (`landing/site/terms.html`)
 - Public contact email: `r@rapadura.net` (`landing/site/privacy.html`, `landing/site/terms.html`, `docs/en/chatgpt.md`)
@@ -54,7 +56,7 @@ Server-side controls enforced by the gateway in rtio/rapadura (`internal/mcpserv
 
 ### Owner-only blockers (remain blank until owner completes portal steps and supplies evidence)
 
-- Private `listing.json` filled outside the repo and built ZIP verified (`gatewayURL`, `websiteURL`, HTTPS `supportURL` page, OpenAI dashboard `category`, `developerName`): ____________________
+- Remaining placeholders in `chatgpt/listing.json` filled from the signed-in OpenAI dashboard and strict release ZIP verified (`developerName`, OpenAI dashboard `category`): ____________________
 - OpenAI verified **Developer identity** in organization settings (`https://platform.openai.com/settings/organization/general`): ____________________
 - Verified publisher domain and live `/.well-known/openai-apps-challenge` token verification evidence: ____________________
 - Approved public access-request route (currently email `r@rapadura.net`): ____________________

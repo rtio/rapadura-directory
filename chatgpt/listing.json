@@ -1,12 +1,12 @@
 {
   "displayName": "Rapadura",
-  "shortDescription": "REPLACE short description",
+  "shortDescription": "Publish static Rapadura pages",
   "longDescription": "Publish and find your public static pages on Rapadura Network. Cards in the chat follow a publish until it is live, show a page with a link to open it, and list your pages with the site slots and storage you use. Requires an approved Rapadura account with active PHPcomRapadura GitHub organization membership. An empty hostname reservation consumes a site quota slot even before any version is published, so used site slots can exceed the count of published pages shown by list_pages.",
   "developerName": "REPLACE WITH VERIFIED OPENAI IDENTITY (Rapadura Network)",
   "category": "REPLACE WITH A CATEGORY OFFERED BY THE OPENAI DASHBOARD",
   "logoFile": "../assets/rapadura-icon-1024.png",
-  "websiteURL": "https://example.invalid/replace-with-public-website",
-  "supportURL": "https://example.invalid/replace-with-public-support-page",
+  "websiteURL": "https://rapadura.net",
+  "supportURL": "https://agents.rapadura.net/docs/en/chatgpt.html",
   "privacyPolicyURL": "https://rapadura.net/privacy",
   "termsOfServiceURL": "https://rapadura.net/terms",
   "gatewayURL": "https://agents.rapadura.net"
