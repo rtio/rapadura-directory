@@ -14,23 +14,29 @@ First, the one-time setup. Nothing below needs repeating after it.
 
 Anthropic asks for a remote server to be submitted as an **MCP connector**, and recommends a **plugin bundle** pointing at the same URL as well. Both go through https://claude.ai/directory/manage, which needs a paid plan, an Owner on Team or Enterprise.
 
-1. **Connector:** Submit new → *MCP connector* → `https://agents.rapadura.net/mcp/pages`. Work through the ten steps with [claude/submission.md](../claude/submission.md), and run the reviewer cases in [claude/review-cases.md](../claude/review-cases.md).
+1. **Connector:** Submit new → *MCP connector* → `https://agents.rapadura.net/mcp/pages`. Work through the **seven-step** flow (`Source`, `Content`, `Listing`, `Test & launch`, `Data handling`, `Compliance`, `Review and submit`) with [claude/submission.md](../claude/submission.md), and run the reviewer cases in [claude/review-cases.md](../claude/review-cases.md).
+   - **Form-managed, not git-tracked:** `/directory/manage/rapadura/edit` is edited directly in the portal and does **not** sync from git. Updating listing copy, icon, or docs/legal URLs is manual in the portal; an MCP URL or OAuth scope change requires a **gateway deploy + portal edit**; and updating the directory's stored snapshot of tools or descriptions requires a manual re-sync in the portal.
+   - **Favicon white-corner pitfall:** Domain favicon auto-fetchers (such as Google `s2/favicons`) can rasterize rounded SVGs with opaque white corners on dark UIs. In Step 3 (**Listing**), choose **Add custom icon URL**, set `https://rapadura.net/_landing/favicon.svg`, and verify it with **Check icon**.
 2. **Plugin bundle:** Submit new → *Plugin bundle*:
    - Repository: `rtio/rapadura-directory`
    - Plugin path: `claude/plugin`
    - Branch: `release`
-   - Turn on the GitHub push webhook if the portal offers it. Otherwise the directory checks on a schedule, and "Check for new commits" forces a check.
+   - Turn on the GitHub push webhook if the portal offers it. Otherwise Claude checks `release` automatically (~every 6h), and **Check for new commits** forces an immediate check. Set **Auto-publish: Yes** so later `vX.Y.Z` tags that pass checks can publish or enter Anthropic review automatically.
 
    The `release` branch first exists after the first release (below). Make that release before submitting, or point the first submission at `main` and switch it to `release` afterwards.
-3. The plugin's icon becomes the listing icon only the first time the plugin is saved or submitted. Changing `icon.png` later does not change the listing.
+   - **First version publish step:** After the first security scan passes, v1 stops in **Needs you** until you click **Request publishing** in the portal to enter Anthropic's review queue. Thereafter, automatic pickup on `release` handles new tags.
+   - **Locked listing icon:** Claude locks the plugin's listing icon after the first submit. Changing `icon.png` later does not change the directory listing's icon.
+   - **Plugin metadata and Data handling:** `claude/plugin/.claude-plugin/plugin.json` includes `documentationUrl`, `privacyPolicyUrl`, `supportUrl`, and `icon`, passing `claude plugin validate --profile directory --strict` (benign `"No action needed"` info notices for those keys in the portal are expected). Plugin bundle **Data handling** asks four plugin-specific questions (personal data handling, whether skills send data elsewhere, retention period, and under-18 targeting), which must match `https://rapadura.net/privacy`.
 
 Reviewer credentials go into the portal only, never into this repository.
 
 ### OpenAI Plugins directory
 
-1. Verify a developer identity under Organization settings, and verify the publisher domain (`/.well-known/openai-apps-challenge` on the website).
-2. The first package goes in with Upload new or existing plugin. Every later version goes in with Upload plugin to make changes, on the same plugin.
-3. Enter reviewer access in the portal's Review details drawer.
+1. Verify a developer identity under Organization settings on the Rapadura-owned organization (never a third-party or employer organization).
+2. Configure the live publisher-domain challenge token in the gateway deployment configuration (via `RAPADURA_OPENAI_APPS_CHALLENGE` in `rtio/rapadura`, which serves `text/plain` at `https://agents.rapadura.net/.well-known/openai-apps-challenge` when set and `404` when unset — never commit the token to this repo). Verify it returns HTTP `200` with the exact token before clicking **Verify Domain**.
+3. Upload `rapadura-chatgpt-vX.Y.Z.zip` from the GitHub Release using **Upload new or existing plugin** on the first submission, and **Upload plugin to make changes** / **Upload new version** on later versions. OpenAI's live importer requires explicit `authorizationUrl` and `tokenUrl` (paired with `registrationUrl`) inside `mcpServers.rapadura.extensions["com.openai"].auth`, which `chatgpt/build.py` derives from `gatewayURL`.
+4. Under **MCPs → `rapadura`**, click **Verify Domain** and **Connect** so OpenAI discovers all 7 tools and MCP App views.
+5. Enter dedicated non-MFA reviewer credentials (a demo/test account containing synthetic sample data only) and a demo walkthrough video URL in the portal's **Review details** drawer before clicking **Submit for review**.
 
 ## Every release
 
@@ -42,7 +48,7 @@ Reviewer credentials go into the portal only, never into this repository.
    - `claude/plugin/.claude-plugin/plugin.json` → `"version"`
 
    `tests/consistency_test.py` fails if they differ. Claude Code users upgrade only when this version changes.
-2. **Merge** the pull request once CI is green.
+2. **Merge** the pull request once all GitHub Actions CI checks pass and code review (including CodeRabbit) approves.
 3. **Tag the merged commit** on `main`:
    ```bash
    git switch main && git pull --ff-only
@@ -57,8 +63,17 @@ Reviewer credentials go into the portal only, never into this repository.
    | `github-release` | Creates the GitHub Release, with the icon and the Claude field map attached | |
    | `chatgpt` | Builds `rapadura-chatgpt-vX.Y.Z.zip` strictly and attaches it | A placeholder is left in `listing.json` |
 
-5. **Finish ChatGPT by hand.** Download the ZIP from the GitHub Release. At https://platform.openai.com/plugins choose the Rapadura plugin, then Upload plugin to make changes. Fix any findings the upload checks report, then Submit for review, and Publish once it is approved. Only one review can be open per plugin.
-6. **Check the Claude directory** picked up the commit. Its review applies to plugin changes.
+5. **Finish ChatGPT by hand.** Download `rapadura-chatgpt-vX.Y.Z.zip` from the GitHub Release. At https://platform.openai.com/plugins choose the Rapadura plugin, then **Upload plugin to make changes** / **Upload new version**. Fix any findings the upload checks report, then **Submit for review**, and **Publish** once it is approved. Only one review can be open per plugin. (Changing the MCP URL of an existing OpenAI listing also requires OpenAI support.)
+6. **Check both Claude listings:**
+   - **Plugin bundle:** Confirm Claude picked up the fast-forwarded `origin/release` commit (~every 6h, or click **Check for new commits**). With `Auto-publish: Yes`, later versions that pass checks publish or enter Anthropic review automatically (remember the listing icon stays locked from the first submit).
+   - **MCP connector:** `/directory/manage/rapadura/edit` is form-managed, not git-tracked. If listing copy, icon, legal URLs, MCP URL, or OAuth scope changed, apply the edit in the portal manually (and see [After gateway-only tool changes](#after-gateway-only-tool-changes) below when tool schemas or descriptions change).
+
+## After gateway-only tool changes
+
+When a gateway deploy in `rtio/rapadura` changes only tool schemas, annotations, or descriptions (without changing listing metadata, screenshots, MCP URL, or OAuth scope), **no `vX.Y.Z` release is needed here**:
+
+- **Claude MCP connector:** Re-sync tools manually in `/directory/manage/rapadura/edit` so the directory's stored snapshot of tools and descriptions stays current (live Claude sessions already read updated tools on connect).
+- **Claude Plugin bundle & OpenAI Plugins:** Live clients discover tools on connect, and OpenAI's continuous/daily scan picks up tool and view updates automatically (new tools wait for OpenAI approval).
 
 ## When something fails
 
@@ -70,3 +85,7 @@ Reviewer credentials go into the portal only, never into this repository.
 | `release has commits that vX lacks` | Someone moved `release` by hand | Find out why. Never force it from CI. |
 | `placeholder value is not allowed for …` | An owner fact is missing from `listing.json` | Fill it in a pull request and release the next version. Rerunning the job would rebuild the tagged commit, placeholder and all. |
 | `claude plugin validate` fails | The plugin breaks a directory rule (icon, license, privacy URL, README, …) | Run it locally and follow its "Fix:" lines |
+
+---
+
+Onboarding a new assistant directory (Grokbot, Muse, Antigravity, or others)? See [adding-a-directory.md](adding-a-directory.md).
