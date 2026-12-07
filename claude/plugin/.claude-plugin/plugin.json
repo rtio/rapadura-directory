@@ -1,13 +1,15 @@
 {
   "name": "rapadura",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Publish and find your public static pages on Rapadura Network. Connects to the Rapadura pages server and signs in with your approved Rapadura account.",
   "author": {
     "name": "Rapadura Network",
     "email": "r@rapadura.net",
     "url": "https://rapadura.net"
   },
-  "homepage": "https://github.com/rtio/rapadura-directory",
+  "homepage": "https://rapadura.net",
+  "supportUrl": "https://agents.rapadura.net/docs/en/claude.html",
+  "documentationUrl": "https://agents.rapadura.net/docs/en/claude.html",
   "privacyPolicyUrl": "https://rapadura.net/privacy",
   "repository": "https://github.com/rtio/rapadura-directory",
   "license": "MIT",

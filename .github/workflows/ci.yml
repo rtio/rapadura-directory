@@ -56,16 +56,15 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
-      # The committed listing still has owner-only placeholders, which a
-      # release build refuses. This preview builds it anyway, so every other
-      # field, limit and the logo are checked on each change. It is not a
-      # release artifact.
-      - name: Build a preview package
-        run: python3 chatgpt/build.py --config chatgpt/listing.json --output dist/rapadura-chatgpt-preview.zip --allow-synthetic
+      # chatgpt/listing.json is populated with verified public listing facts,
+      # so CI builds strictly without --allow-synthetic to catch placeholders,
+      # metadata regressions, or broken assets on every change.
+      - name: Build strict ChatGPT package
+        run: python3 chatgpt/build.py --config chatgpt/listing.json --output dist/rapadura-chatgpt-ci.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: rapadura-chatgpt-preview
-          path: dist/rapadura-chatgpt-preview.zip
+          name: rapadura-chatgpt-ci
+          path: dist/rapadura-chatgpt-ci.zip
           retention-days: 7
 
   contract:
