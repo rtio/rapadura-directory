@@ -90,10 +90,15 @@ def check(gateway, scope, fetch):
     server = get_json(fetch, gateway + "/.well-known/oauth-authorization-server")
     if server.get("issuer") != gateway:
         problems.append(f"issuer is {server.get('issuer')!r}, want {gateway!r}")
-    for field in ("authorization_endpoint", "token_endpoint", "registration_endpoint"):
+    expected_endpoints = {
+        "authorization_endpoint": gateway + "/oauth/authorize",
+        "token_endpoint": gateway + "/oauth/token",
+        "registration_endpoint": gateway + "/oauth/register",
+    }
+    for field, expected in expected_endpoints.items():
         endpoint = server.get(field)
-        if not isinstance(endpoint, str) or not endpoint.startswith(gateway + "/"):
-            problems.append(f"{field} is {endpoint!r}, want an endpoint on {gateway}")
+        if endpoint != expected:
+            problems.append(f"{field} is {endpoint!r}, want {expected!r}")
     if "S256" not in listed(server, "code_challenge_methods_supported"):
         problems.append("code_challenge_methods_supported lacks S256")
     if server.get("authorization_response_iss_parameter_supported") is not True:

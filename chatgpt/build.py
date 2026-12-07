@@ -213,9 +213,14 @@ def build(config_path, output_path, allow_synthetic=False):
     if any(len(prompt) > 128 or "\n" in prompt or "\r" in prompt for prompt in interface["defaultPrompt"]):
         fail("defaultPrompt entries must be single-line strings of at most 128 characters")
 
+    gateway_origin = config["gatewayURL"].rstrip("/")
     mcp = json.loads(MCP_TEMPLATE.read_text(encoding="utf-8"))
-    mcp_url = config["gatewayURL"].rstrip("/") + "/mcp/pages"
-    mcp["mcpServers"]["rapadura"]["url"] = mcp_url
+    rapadura_server = mcp["mcpServers"]["rapadura"]
+    rapadura_server["url"] = gateway_origin + "/mcp/pages"
+    oauth = rapadura_server["extensions"]["com.openai"]["auth"]
+    oauth["authorizationUrl"] = gateway_origin + "/oauth/authorize"
+    oauth["tokenUrl"] = gateway_origin + "/oauth/token"
+    oauth["registrationUrl"] = gateway_origin + "/oauth/register"
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     files = (
