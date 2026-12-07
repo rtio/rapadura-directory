@@ -87,7 +87,7 @@ class ChatGPTPackageBuilderTests(unittest.TestCase):
             plugin = json.loads(archive.read("plugin.json"))
             mcp = json.loads(archive.read("mcp.json"))
         self.assertEqual(plugin["name"], "rapadura")
-        self.assertEqual(plugin["version"], "0.1.0")
+        self.assertEqual(plugin["version"], "0.1.1")
         self.assertEqual(plugin["author"]["name"], self.config["developerName"])
         review = plugin["extensions"]["com.openai"]["review"]["test_cases"]
         self.assertEqual(len(review["positive"]), 5)
@@ -176,6 +176,33 @@ class ChatGPTPackageBuilderTests(unittest.TestCase):
         with zipfile.ZipFile(self.output_path) as archive:
             self.assertEqual(archive.read("assets/icon.png"), expected)
             self.assertEqual(archive.read("assets/logo.png"), expected)
+
+    def test_strict_mode_allows_second_person_prose_and_rejects_your_placeholders(self):
+        strict_config = {
+            "displayName": "Rapadura",
+            "shortDescription": "Publish static Rapadura pages",
+            "longDescription": "Publish and find your public static pages on Rapadura Network. List your pages and storage.",
+            "developerName": "Rapadura Network",
+            "category": "Developer Tools",
+            "logoFile": self.config["logoFile"],
+            "websiteURL": "https://rapadura.net",
+            "supportURL": "https://agents.rapadura.net/docs/en/chatgpt.html",
+            "privacyPolicyURL": "https://rapadura.net/privacy",
+            "termsOfServiceURL": "https://rapadura.net/terms",
+            "gatewayURL": "https://agents.rapadura.net",
+        }
+        result = self.run_builder(strict_config, synthetic=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+        for field, bad_value in (
+            ("developerName", "YOUR_COMPANY"),
+            ("supportURL", "https://your-domain.org/help"),
+        ):
+            with self.subTest(field=field, value=bad_value):
+                bad_config = dict(strict_config, **{field: bad_value})
+                rejected = self.run_builder(bad_config, synthetic=False)
+                self.assertNotEqual(rejected.returncode, 0)
+                self.assertIn("placeholder", rejected.stderr.lower())
 
 
 if __name__ == "__main__":

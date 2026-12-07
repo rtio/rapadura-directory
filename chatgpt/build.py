@@ -31,7 +31,12 @@ REQUIRED_FIELDS = (
     "gatewayURL",
 )
 SECRET_KEY = re.compile(r"(?:secret|token|password|credential|authorization|api[_-]?key)", re.I)
-PLACEHOLDER = re.compile(r"(?:example|\.invalid|\.test(?:/|$)|placeholder|todo|change[_ -]?me|replace[_ -]?|your[_ -]|<[^>]+>)", re.I)
+PLACEHOLDER = re.compile(
+    r"(?:example|\.invalid|\.test(?:/|$)|placeholder|todo|change[_ -]?me|replace[_ -]?|"
+    r"\byour[_ -](?:name|company|developer|publisher|identity|org(?:anization)?|domain|host(?:name)?|gateway|url|website|support|privacy|terms|email|category|description|logo|icon)\b|"
+    r"<[^>]+>)",
+    re.I,
+)
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
 
