@@ -2,7 +2,7 @@
   "name": "rapadura",
   "displayName": "Rapadura",
   "description": "Publish, inspect, roll back, and manage static hotsites, custom domains, and versions on Rapadura.",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "author": {
     "name": "Rapadura Network",
     "email": "r@rapadura.net"

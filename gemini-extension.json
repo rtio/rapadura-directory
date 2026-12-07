@@ -1,0 +1,18 @@
+{
+  "name": "rapadura",
+  "version": "0.1.4",
+  "description": "Publish, inspect, roll back, and manage static hotsites, custom domains, and versions on Rapadura.",
+  "mcpServers": {
+    "rapadura": {
+      "httpUrl": "https://agents.rapadura.net/mcp",
+      "authProviderType": "oauth",
+      "oauth": {
+        "scopes": [
+          "mcp"
+        ]
+      },
+      "timeout": 30000
+    }
+  },
+  "contextFileName": "platforms/gemini/rapadura/GEMINI.md"
+}

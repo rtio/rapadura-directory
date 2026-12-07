@@ -84,6 +84,7 @@ class ToolsTests(unittest.TestCase):
                 if src.is_dir():
                     shutil.copytree(src, tmp_root / rel)
             shutil.copy2(ROOT / "README.md", tmp_root / "README.md")
+            shutil.copy2(ROOT / "gemini-extension.json", tmp_root / "gemini-extension.json")
             cat = catalog.Catalog.load(tmp_root)
 
             # 1. MCP Registry >100-char description

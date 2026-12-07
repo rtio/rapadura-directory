@@ -131,8 +131,8 @@
     "authAndOnboarding": "OAuth 2.1 discovery (`authProviderType: \"oauth\"`, `mcp` scope) via `/mcp auth rapadura`",
     "installLinkOrCommand": "`gemini extensions install <tarball-or-local-path>` ([platforms/gemini/submission.md](../platforms/gemini/submission.md))",
     "submissionLink": "[geminicli.com/extensions](https://geminicli.com/extensions) (auto-indexed via GitHub topic `gemini-cli-extension`)",
-    "artifacts": ["platforms/gemini/rapadura/gemini-extension.json", "platforms/gemini/rapadura/GEMINI.md", "platforms/gemini/submission.md"],
-    "limitationsAndBlockers": "Gallery crawler expects `gemini-extension.json` at repo root or release tarball; awaiting owner decision before adding GitHub repo topic or root manifest"
+    "artifacts": ["gemini-extension.json", "platforms/gemini/rapadura/gemini-extension.json", "platforms/gemini/rapadura/GEMINI.md", "platforms/gemini/submission.md"],
+    "limitationsAndBlockers": "Root `gemini-extension.json` & `platforms/gemini/rapadura/` release archive ready; auto-indexed on `geminicli.com/extensions` via GitHub topic `gemini-cli-extension`"
   },
   {
     "id": "antigravity",
@@ -175,9 +175,9 @@
     "capabilitiesSummary": "20 `/mcp` tools (`streamable-http` in portable `mcp.json`), both shared skills (`rapadura-sites`, `rapadura-pages`), and strict Agent Plugins 1.0 compliance",
     "authAndOnboarding": "OAuth 2.1 DCR (`mcp` scope) or local `rapadura mcp` in `~/.copilot/mcp-config.json`",
     "installLinkOrCommand": "`copilot plugin marketplace add rtio/rapadura-directory` then `copilot plugin install rapadura@rapadura`",
-    "submissionLink": "[github.com/github/copilot-plugins](https://github.com/github/copilot-plugins) ([platforms/copilot/submission.md](../platforms/copilot/submission.md))",
+    "submissionLink": "[github.com/github/awesome-copilot](https://github.com/github/awesome-copilot) ([platforms/copilot/submission.md](../platforms/copilot/submission.md))",
     "artifacts": [".github/plugin/marketplace.json", "platforms/copilot/rapadura/plugin.json", "platforms/copilot/rapadura/mcp.json", "platforms/copilot/copilot-cli-mcp-config.json"],
-    "limitationsAndBlockers": "Awaiting owner approval to open PR to `github/copilot-plugins`; local Git marketplace ready once merged"
+    "limitationsAndBlockers": "Submitted via `github/awesome-copilot` external plugin review workflow (`github/copilot-plugins` is archived); local Git marketplace installs directly from this repo"
   },
   {
     "id": "vscode-copilot",

@@ -7,7 +7,7 @@ Status: **Prepared / ready for `mcp-publisher`** (awaiting owner approval & `net
 - [`server.pages.json`](server.pages.json) — `net.rapadura/pages` (`https://agents.rapadura.net/mcp/pages`, 7 consumer-friendly tools + MCP Apps cards)
 - [`server.mcp.json`](server.mcp.json) — `net.rapadura/mcp` (`https://agents.rapadura.net/mcp`, 20 developer static-hosting & domain tools)
 
-Both files conform to `https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json` using `"type": "streamable-http"` remotes, repository provenance (`rtio/rapadura-directory`, GitHub ID `1485988391`), and matching `brand.version` (`0.1.3`).
+Both files conform to `https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json` using `"type": "streamable-http"` remotes, repository provenance (`rtio/rapadura-directory`, GitHub ID `1485988391`), and matching `catalog/brand.json` version.
 
 ## One-time namespace verification & publish (owner action)
 

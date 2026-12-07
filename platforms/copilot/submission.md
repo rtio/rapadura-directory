@@ -21,12 +21,10 @@ copilot plugin marketplace add rtio/rapadura-directory
 copilot plugin install rapadura@rapadura
 ```
 
-## Public marketplace submission steps (with owner approval)
+## Public marketplace submission (`github/awesome-copilot`)
 
-1. **GitHub Copilot Plugins directory (`github/copilot-plugins`):**
-   - Fork `https://github.com/github/copilot-plugins`.
-   - Add the Rapadura entry referencing `rtio/rapadura-directory` (`path: "platforms/copilot/rapadura"`, pinned `ref: "vX.Y.Z"` and `sha`).
-   - Open a PR once owner approves.
+1. **GitHub Awesome Copilot external plugin review (`github/awesome-copilot`):**
+   - `github/copilot-plugins` is archived; public GitHub-hosted external plugins are submitted via the `external-plugin.yml` intake issue workflow in `https://github.com/github/awesome-copilot` referencing `rtio/rapadura-directory` (`path: "platforms/copilot/rapadura"`, immutable tag `ref: "vX.Y.Z"`, and full 40-char commit `sha`).
 2. **VS Code `@type:mcp` Marketplace & GitHub MCP Registry:**
    - VS Code discovers public remote MCP servers through the **Official MCP Registry** (`registry.modelcontextprotocol.io`).
    - Follow [`../mcp-registry/submission.md`](../mcp-registry/submission.md) to publish `server.mcp.json` and `server.pages.json`.

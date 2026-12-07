@@ -205,12 +205,17 @@ def validate_schemas(catalog: Catalog, root: Path, errors: list[str]) -> None:
     if sha != "REPLACE_WITH_40_CHAR_MAIN_COMMIT_SHA" and not COMMIT_SHA_RE.match(sha):
         errors.append(f"platforms/grok/xai-marketplace-entry.json: invalid sha {sha!r}")
 
-    # Gemini extension
+    # Gemini extension (both subfolder package & root gallery manifest)
     gem = json.loads((root / "platforms" / "gemini" / "rapadura" / "gemini-extension.json").read_text(encoding="utf-8"))
     if gem["mcpServers"]["rapadura"].get("httpUrl") != mcp_url:
         errors.append("gemini-extension.json httpUrl mismatch")
     if not (root / "platforms" / "gemini" / "rapadura" / gem["contextFileName"]).is_file():
         errors.append("gemini-extension.json missing contextFileName target")
+    root_gem = json.loads((root / "gemini-extension.json").read_text(encoding="utf-8"))
+    if root_gem["mcpServers"]["rapadura"].get("httpUrl") != mcp_url:
+        errors.append("root gemini-extension.json httpUrl mismatch")
+    if not (root / root_gem["contextFileName"]).is_file():
+        errors.append("root gemini-extension.json missing contextFileName target")
 
     # Antigravity plugin
     agy_cfg = json.loads((root / "platforms" / "antigravity" / "rapadura" / "mcp_config.json").read_text(encoding="utf-8"))

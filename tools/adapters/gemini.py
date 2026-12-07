@@ -16,22 +16,33 @@ def generate(catalog: Catalog, root: Path) -> dict[Path, bytes]:
     ext_dir = root / "platforms" / "gemini" / "rapadura"
     outputs: dict[Path, bytes] = {}
 
+    manifest_base = {
+        "name": brand["name"],
+        "version": brand["version"],
+        "description": mcp_svc["description"],
+        "mcpServers": {
+            "rapadura": {
+                "httpUrl": mcp_url,
+                "authProviderType": "oauth",
+                "oauth": {
+                    "scopes": [mcp_svc["oauthScope"]],
+                },
+                "timeout": 30000,
+            }
+        },
+    }
+
     outputs[ext_dir / "gemini-extension.json"] = dump_json(
         {
-            "name": brand["name"],
-            "version": brand["version"],
-            "description": mcp_svc["description"],
+            **manifest_base,
             "contextFileName": "GEMINI.md",
-            "mcpServers": {
-                "rapadura": {
-                    "httpUrl": mcp_url,
-                    "authProviderType": "oauth",
-                    "oauth": {
-                        "scopes": [mcp_svc["oauthScope"]],
-                    },
-                    "timeout": 30000,
-                }
-            },
+        }
+    )
+
+    outputs[root / "gemini-extension.json"] = dump_json(
+        {
+            **manifest_base,
+            "contextFileName": "platforms/gemini/rapadura/GEMINI.md",
         }
     )
 

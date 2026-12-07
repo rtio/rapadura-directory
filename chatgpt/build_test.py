@@ -86,8 +86,9 @@ class ChatGPTPackageBuilderTests(unittest.TestCase):
             )
             plugin = json.loads(archive.read("plugin.json"))
             mcp = json.loads(archive.read("mcp.json"))
+        template_version = json.loads((ROOT / "chatgpt/plugin.template.json").read_text(encoding="utf-8"))["version"]
         self.assertEqual(plugin["name"], "rapadura")
-        self.assertEqual(plugin["version"], "0.1.3")
+        self.assertEqual(plugin["version"], template_version)
         self.assertEqual(plugin["author"]["name"], self.config["developerName"])
         review = plugin["extensions"]["com.openai"]["review"]["test_cases"]
         self.assertEqual(len(review["positive"]), 5)

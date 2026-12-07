@@ -24,9 +24,9 @@ gemini extensions install https://github.com/rtio/rapadura-directory/releases/do
 
 Inside Gemini CLI, run `/mcp auth rapadura` to sign in via OAuth 2.1 + PKCE (`S256`).
 
-### Optional Gemini CLI Gallery publishing (with owner approval)
+### Gemini CLI Gallery publishing (`geminicli.com/extensions`)
 
-`geminicli.com/extensions` auto-indexes public GitHub repositories tagged with topic `gemini-cli-extension` that contain `gemini-extension.json` at repository root (or release archive). Because `rtio/rapadura-directory` is a multi-platform monorepo with `.claude-plugin/` at root, **do not add the `gemini-cli-extension` topic** until the owner decides whether to expose a root `gemini-extension.json` or publish a dedicated thin mirror repo `rtio/rapadura-gemini-extension`.
+`geminicli.com/extensions` auto-indexes public GitHub repositories tagged with GitHub topic `gemini-cli-extension` that expose [`gemini-extension.json`](../../gemini-extension.json) at repository root (alongside the standalone [`platforms/gemini/rapadura/`](rapadura/gemini-extension.json) bundle and `.tar.gz` release archive). Both root `gemini-extension.json` and the `gemini-cli-extension` repository topic are configured so the gallery crawler picks up updates automatically.
 
 ## 2. Gemini Web & Workspace / Enterprise
 
