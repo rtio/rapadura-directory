@@ -5,14 +5,14 @@
     "vendor": "OpenAI",
     "category": "Consumer Chat & Autonomous Agents",
     "integrationType": "OpenAI Plugins ZIP + Remote Streamable HTTP MCP + MCP Apps UI",
-    "status": "Draft uploaded / awaiting domain verification & review",
+    "status": "Draft uploaded & connected / awaiting review details & submission",
     "services": ["pages"],
     "capabilitiesSummary": "7 page tools (`list_pages`, `get_page`, `publishing_options`, `reserve_page`, `publish_page`, `get_publish_status`, `list_publish_operations`) plus 3 in-chat MCP App cards",
     "authAndOnboarding": "OAuth 2.1 + PKCE S256 + DCR (`pages` scope), GitHub org check",
     "installLinkOrCommand": "[chatgpt/README.md](../chatgpt/README.md) (`Upload new version` ZIP from GitHub Release)",
     "submissionLink": "[platform.openai.com/plugins](https://platform.openai.com/plugins)",
     "artifacts": ["chatgpt/build.py", "chatgpt/listing.json", "chatgpt/plugin.template.json", "chatgpt/mcp.template.json"],
-    "limitationsAndBlockers": "Blocked on live `/.well-known/openai-apps-challenge` domain verification, portal Connect scan, dedicated reviewer credentials, and demo video URL; manual ZIP upload on each release"
+    "limitationsAndBlockers": "Domain verified and MCP Connect scan passed (`7` tools, zero MCP findings); remaining blockers: dedicated reviewer credentials and demo video URL in OpenAI portal before Submit for review; manual ZIP upload on each release"
   },
   {
     "id": "openai-codex",

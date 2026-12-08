@@ -2,7 +2,7 @@
 
 Status:
 - **Local / Git marketplace (`rapadura@rapadura`):** Ready immediately once merged to `main`.
-- **Universal OpenAI Plugins directory (`/mcp/pages`):** Shared with ChatGPT; `0.1.3` draft uploaded (`plugin_asdk_app_6b16d1975cec8191b5dd81bcf07fb7b3`), awaiting domain verification and review details (see [`../../chatgpt/README.md`](../../chatgpt/README.md)).
+- **Universal OpenAI Plugins directory (`/mcp/pages`):** Shared with ChatGPT; `0.1.5` draft uploaded (`plugin_asdk_app_6b185cc46e0c8191840d8c939c2089cd`), domain verified and MCP Connect/7-tool scan passed (`0` findings), awaiting review details and submission (see [`../../chatgpt/README.md`](../../chatgpt/README.md)).
 
 ## What is ready in this repository
 
