@@ -221,6 +221,7 @@ def build(config_path, output_path, allow_synthetic=False):
     oauth["authorizationUrl"] = gateway_origin + "/oauth/authorize"
     oauth["tokenUrl"] = gateway_origin + "/oauth/token"
     oauth["registrationUrl"] = gateway_origin + "/oauth/register"
+    oauth["resource"] = gateway_origin + "/mcp/pages"
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     files = (

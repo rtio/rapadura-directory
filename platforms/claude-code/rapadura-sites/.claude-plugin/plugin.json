@@ -1,6 +1,6 @@
 {
   "name": "rapadura-sites",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Publish, inspect, roll back, and manage static hotsites, custom domains, and versions on Rapadura Network via /mcp.",
   "author": {
     "name": "Rapadura Network",

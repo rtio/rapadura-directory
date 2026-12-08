@@ -97,7 +97,9 @@ class ChatGPTPackageBuilderTests(unittest.TestCase):
         self.assertEqual(server["type"], "streamable-http")
         self.assertEqual(server["url"], "https://gateway.example.test/mcp/pages")
         auth = server["extensions"]["com.openai"]["auth"]
+        self.assertEqual(auth["resource"], "https://gateway.example.test/mcp/pages")
         self.assertEqual(auth["baseScopes"], ["pages"])
+        self.assertEqual(auth["defaultScopes"], [])
         self.assertEqual(auth["client"], {"mode": "dcr"})
         self.assertEqual(auth["authorizationUrl"], "https://gateway.example.test/oauth/authorize")
         self.assertEqual(auth["tokenUrl"], "https://gateway.example.test/oauth/token")

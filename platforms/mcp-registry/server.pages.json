@@ -3,7 +3,7 @@
   "name": "net.rapadura/pages",
   "title": "Rapadura Pages",
   "description": "Publish and inspect public static pages on Rapadura Network with interactive in-chat cards.",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "websiteUrl": "https://rapadura.net",
   "repository": {
     "url": "https://github.com/rtio/rapadura-directory",
