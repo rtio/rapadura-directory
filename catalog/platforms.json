@@ -12,7 +12,7 @@
     "installLinkOrCommand": "[chatgpt/README.md](../chatgpt/README.md) (`Upload new version` ZIP from GitHub Release)",
     "submissionLink": "[platform.openai.com/plugins](https://platform.openai.com/plugins)",
     "artifacts": ["chatgpt/build.py", "chatgpt/listing.json", "chatgpt/plugin.template.json", "chatgpt/mcp.template.json"],
-    "limitationsAndBlockers": "Domain verified and MCP Connect scan passed (`7` tools, zero MCP findings); remaining blockers: dedicated reviewer credentials and demo video URL in OpenAI portal before Submit for review; manual ZIP upload on each release"
+    "limitationsAndBlockers": "Domain verified and `v0.1.5` MCP Connect scan passed (`7` tools, `0` MCP findings); open submission gates (reviewer credentials, demo video URL, access-request route, R-01/R-06/R-07 policy/eligibility/surface checks, live acceptance runs, and portable MCP 1.0.0 `extensions` conflict) remain tracked in [chatgpt/README.md](../chatgpt/README.md#public-listing-facts-and-owner-only-blockers) and [release-evidence/gates.md](../release-evidence/gates.md); manual ZIP upload on each release"
   },
   {
     "id": "openai-codex",
