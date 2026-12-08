@@ -42,7 +42,9 @@ class ConsistencyTests(unittest.TestCase):
 
     def test_chatgpt_package_asks_for_the_pages_scope_alone(self):
         auth = self.chatgpt_mcp["mcpServers"]["rapadura"]["extensions"]["com.openai"]["auth"]
+        self.assertEqual(auth["resource"], "__MCP_URL__")
         self.assertEqual(auth["baseScopes"], ["pages"])
+        self.assertEqual(auth["defaultScopes"], [])
 
     def test_claude_icon_is_the_shared_icon(self):
         icon = ROOT / "claude/plugin" / self.claude_plugin["icon"]

@@ -14,9 +14,11 @@
             "authorizationUrl": "__AUTHORIZATION_URL__",
             "tokenUrl": "__TOKEN_URL__",
             "registrationUrl": "__REGISTRATION_URL__",
+            "resource": "__MCP_URL__",
             "baseScopes": [
               "pages"
-            ]
+            ],
+            "defaultScopes": []
           }
         }
       }

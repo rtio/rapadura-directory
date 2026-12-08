@@ -5,14 +5,14 @@
     "vendor": "OpenAI",
     "category": "Consumer Chat & Autonomous Agents",
     "integrationType": "OpenAI Plugins ZIP + Remote Streamable HTTP MCP + MCP Apps UI",
-    "status": "Draft uploaded / awaiting domain verification & review",
+    "status": "Draft uploaded & connected / awaiting review details & submission",
     "services": ["pages"],
     "capabilitiesSummary": "7 page tools (`list_pages`, `get_page`, `publishing_options`, `reserve_page`, `publish_page`, `get_publish_status`, `list_publish_operations`) plus 3 in-chat MCP App cards",
     "authAndOnboarding": "OAuth 2.1 + PKCE S256 + DCR (`pages` scope), GitHub org check",
     "installLinkOrCommand": "[chatgpt/README.md](../chatgpt/README.md) (`Upload new version` ZIP from GitHub Release)",
     "submissionLink": "[platform.openai.com/plugins](https://platform.openai.com/plugins)",
     "artifacts": ["chatgpt/build.py", "chatgpt/listing.json", "chatgpt/plugin.template.json", "chatgpt/mcp.template.json"],
-    "limitationsAndBlockers": "Blocked on live `/.well-known/openai-apps-challenge` domain verification, portal Connect scan, dedicated reviewer credentials, and demo video URL; manual ZIP upload on each release"
+    "limitationsAndBlockers": "Domain verified and `v0.1.5` MCP Connect scan passed (`7` tools, `0` MCP findings); open submission gates (reviewer credentials, demo video URL, access-request route, R-01/R-06/R-07 policy/eligibility/surface checks, live acceptance runs, and portable MCP 1.0.0 `extensions` conflict) remain tracked in [chatgpt/README.md](../chatgpt/README.md#public-listing-facts-and-owner-only-blockers) and [release-evidence/gates.md](../release-evidence/gates.md); manual ZIP upload on each release"
   },
   {
     "id": "openai-codex",

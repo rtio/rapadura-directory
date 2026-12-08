@@ -2,7 +2,7 @@
   "name": "rapadura",
   "metadata": {
     "description": "Rapadura Network GitHub Copilot CLI plugins, MCP configs, and Agent Skills.",
-    "version": "0.1.4"
+    "version": "0.1.5"
   },
   "owner": {
     "name": "Rapadura Network",
@@ -12,7 +12,7 @@
     {
       "name": "rapadura",
       "description": "Publish, inspect, roll back, and manage static hotsites, custom domains, and versions on Rapadura.",
-      "version": "0.1.4",
+      "version": "0.1.5",
       "author": {
         "name": "Rapadura Network",
         "url": "https://rapadura.net"
