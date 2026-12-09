@@ -1,7 +1,7 @@
 # Google Gemini (Gemini CLI, Gemini Web & Enterprise) Submission
 
 Status:
-- **Gemini CLI extension:** Prepared / ready for publication (`platforms/gemini/rapadura/`, deterministic release archive `rapadura-gemini-vX.Y.Z.tar.gz`).
+- **Gemini CLI extension:** **Live & indexed** at https://geminicli.com/extensions/?q=rapadura (`gemini-cli-extension` topic set on `rtio/rapadura-directory`; deterministic release archive `rapadura-gemini-v0.1.5.tar.gz`).
 - **Gemini Web (personal accounts):** Supported self-serve via custom remote MCP app.
 - **Gemini Enterprise / Consumer Catalog:** Requires Cloud Console registration or Google partner vetting.
 
@@ -31,7 +31,7 @@ Inside Gemini CLI, run `/mcp auth rapadura` to sign in via OAuth 2.1 + PKCE (`S2
 - Root [`gemini-extension.json`](../../gemini-extension.json) configures both `rapadura` (`/mcp`, scope `mcp`) and `rapadura-pages` (`/mcp/pages`, scope `pages`) to match both root skills under `skills/`.
 - [`platforms/gemini/rapadura/`](rapadura/gemini-extension.json) (packaged in `rapadura-gemini-vX.Y.Z.tar.gz`) remains the standalone `/mcp` Sites bundle with `rapadura-sites` alone.
 
-**Required owner step after merging root `gemini-extension.json` to `main`:** add and verify the `gemini-cli-extension` topic so automatic `geminicli.com/extensions` indexing begins:
+**Topic verified on GitHub:** `gemini-cli-extension` is set on `rtio/rapadura-directory` and indexed at `https://geminicli.com/extensions/?q=rapadura`:
 
 ```bash
 gh repo edit rtio/rapadura-directory --add-topic gemini-cli-extension

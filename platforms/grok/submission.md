@@ -1,6 +1,6 @@
 # Grok (Grok Build, Grok Bot & Grok Connectors) Submission
 
-Status: **Prepared / ready for publication** (awaiting owner approval — not submitted yet).
+Status: **Submitted / PR open (`xai-org/plugin-marketplace#2516`)** — pinned to `v0.1.5` (`6c78bbafcd79425f7c933f8cfba0ef5dc07dd8b5`), awaiting xAI maintainer merge.
 
 ## Channels covered
 
@@ -38,5 +38,6 @@ grok mcp add --transport http rapadura https://agents.rapadura.net/mcp \
 
 ## References
 
+- Open PR: https://github.com/xai-org/plugin-marketplace/pull/2516 (updated to `v0.1.5` commit `6c78bbafcd79425f7c933f8cfba0ef5dc07dd8b5`).
 - xAI Plugin Marketplace: https://github.com/xai-org/plugin-marketplace
 - Grok Connectors: https://grok.com/connectors

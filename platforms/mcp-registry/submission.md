@@ -1,6 +1,6 @@
 # Official MCP Registry (`registry.modelcontextprotocol.io`) Submission
 
-Status: **Prepared / ready for `mcp-publisher`** (awaiting owner approval & `net.rapadura` namespace verification).
+Status: **Live & active (`v0.1.5`)** — both `net.rapadura/mcp` and `net.rapadura/pages` `0.1.5` published via `rapadura.net` DNS Ed25519 verification (`isLatest: true`).
 
 ## Manifests generated from `catalog/services.json`
 
@@ -25,4 +25,5 @@ Downstream clients including VS Code (`@type:mcp`) and GitHub's MCP Registry ind
 ## References
 
 - Official MCP Registry: https://registry.modelcontextprotocol.io
+- Live Rapadura entries: https://registry.modelcontextprotocol.io/v0.1/servers?search=rapadura
 - Schema reference: https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json

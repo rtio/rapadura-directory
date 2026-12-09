@@ -1,6 +1,6 @@
 # GitHub Copilot CLI & VS Code Submission
 
-Status: **Prepared / ready for publication** (awaiting owner approval — not submitted yet).
+Status: **Submitted / Intake passed (`github/awesome-copilot#6887`)** — external plugin intake issue open and updated to `v0.1.5` (`6c78bbafcd79425f7c933f8cfba0ef5dc07dd8b5`), awaiting maintainer review. Official MCP Registry entries (`v0.1.5`) feeding VS Code `@type:mcp` are also live (`active`).
 
 ## What is ready in this repository
 
@@ -24,7 +24,8 @@ copilot plugin install rapadura@rapadura
 ## Public marketplace submission (`github/awesome-copilot`)
 
 1. **GitHub Awesome Copilot external plugin review (`github/awesome-copilot`):**
-   - `github/copilot-plugins` is archived; public GitHub-hosted external plugins are submitted via the `external-plugin.yml` intake issue workflow in `https://github.com/github/awesome-copilot` referencing `rtio/rapadura-directory` (`path: "platforms/copilot/rapadura"`, immutable tag `ref: "vX.Y.Z"`, and full 40-char commit `sha`).
+   - `github/copilot-plugins` is archived; public GitHub-hosted external plugins are submitted via the `external-plugin.yml` intake issue workflow in `https://github.com/github/awesome-copilot`.
+   - Open submission issue: https://github.com/github/awesome-copilot/issues/6887 (`external-plugin`, `ready-for-review`, referencing `rtio/rapadura-directory` `path: "platforms/copilot/rapadura"`, tag `v0.1.5`, commit `6c78bbafcd79425f7c933f8cfba0ef5dc07dd8b5`).
 2. **VS Code `@type:mcp` Marketplace & GitHub MCP Registry:**
    - VS Code discovers public remote MCP servers through the **Official MCP Registry** (`registry.modelcontextprotocol.io`).
-   - Follow [`../mcp-registry/submission.md`](../mcp-registry/submission.md) to publish `server.mcp.json` and `server.pages.json`.
+   - Both `net.rapadura/mcp` and `net.rapadura/pages` `v0.1.5` are live at `https://registry.modelcontextprotocol.io/v0.1/servers?search=rapadura` (see [`../mcp-registry/submission.md`](../mcp-registry/submission.md)).
