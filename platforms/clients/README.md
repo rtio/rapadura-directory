@@ -8,7 +8,7 @@ Every remote config under [`configs/`](configs/) is generated deterministically 
 |---|---|---|
 | **Windsurf** | [`configs/windsurf-mcp_config.json`](configs/windsurf-mcp_config.json) | Merge into `~/.codeium/windsurf/mcp_config.json` (or run `rapadura mcp` via stdio) |
 | **OpenCode** | [`configs/opencode.json`](configs/opencode.json) | Merge into `opencode.json`, then run `opencode mcp auth rapadura` (requires `"type": "remote"`) |
-| **Cline & Roo Code** | [`configs/cline-mcp-settings.json`](configs/cline-mcp-settings.json) | Import in Cline/Roo MCP Settings (`streamableHttp`); optional PR to [cline/mcp-marketplace](https://github.com/cline/mcp-marketplace) |
+| **Cline & Roo Code** | [`configs/cline-mcp-settings.json`](configs/cline-mcp-settings.json) | Import in Cline/Roo MCP Settings (`streamableHttp`); submitted via [`cline/mcp-marketplace#4605`](https://github.com/cline/mcp-marketplace/issues/4605) |
 | **Zed** | [`configs/zed-settings.json`](configs/zed-settings.json) | Merge `context_servers` into Zed `settings.json`, or use UI **Settings → AI → MCP Servers → Add Remote Server** |
 | **JetBrains AI & Junie** | [`configs/jetbrains-mcp.json`](configs/jetbrains-mcp.json) | Copy to `.junie/mcp/mcp.json` or `~/.jetbrains/mcp/mcp.json` (uses `url` key without `"type": "remote"`) |
 | **Amazon Kiro** | [`configs/kiro-mcp.json`](configs/kiro-mcp.json) | Copy into `.kiro/settings/mcp.json` |

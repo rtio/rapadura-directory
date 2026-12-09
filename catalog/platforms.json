@@ -129,7 +129,7 @@
     "services": ["mcp", "pages"],
     "capabilitiesSummary": "Remote Streamable HTTP `/mcp` via `httpUrl` + context & `rapadura-sites` skill in standalone archive; root `gemini-extension.json` adds `/mcp/pages` for `rapadura-pages`",
     "authAndOnboarding": "OAuth 2.1 discovery (`authProviderType: \"oauth\"`, `mcp` / `pages` scopes) via `/mcp auth`",
-    "installLinkOrCommand": "`gemini extensions install <tarball-or-local-path>` ([platforms/gemini/submission.md](../platforms/gemini/submission.md))",
+    "installLinkOrCommand": "`gemini extensions install https://github.com/rtio/rapadura-directory --ref v0.1.5` (or local `./platforms/gemini/rapadura`; [platforms/gemini/submission.md](../platforms/gemini/submission.md))",
     "submissionLink": "[geminicli.com/extensions](https://geminicli.com/extensions/?q=rapadura) (auto-indexed via GitHub topic `gemini-cli-extension`)",
     "artifacts": ["gemini-extension.json", "platforms/gemini/rapadura/gemini-extension.json", "platforms/gemini/rapadura/GEMINI.md", "platforms/gemini/submission.md"],
     "limitationsAndBlockers": "GitHub topic `gemini-cli-extension` set and live listing confirmed at `geminicli.com/extensions/?q=rapadura`"
@@ -207,7 +207,7 @@
     "installLinkOrCommand": "Sideload zip via Microsoft 365 Agents Toolkit / Teams Admin Center ([platforms/m365-copilot/submission.md](../platforms/m365-copilot/submission.md))",
     "submissionLink": "[partner.microsoft.com](https://partner.microsoft.com) (Copilot Store)",
     "artifacts": ["platforms/m365-copilot/manifest.json", "platforms/m365-copilot/declarativeAgent.json", "platforms/m365-copilot/ai-plugin.json", "platforms/m365-copilot/color.png", "platforms/m365-copilot/outline.png"],
-    "limitationsAndBlockers": "Requires Microsoft 365 Developer/Partner Center account, Entra/Teams OAuth vault registration ID, and tenant sideloading or Partner Center review"
+    "limitationsAndBlockers": "Sideloading requires an eligible Microsoft 365 tenant and Entra/Teams `OAuthPluginVault` (`${{OAUTH_CLIENT_REGISTRATION_ID}}`) + Teams App ID (`${{TEAMS_APP_ID}}`); publishing to the Copilot Store additionally requires a company/commercial Microsoft Partner Center account and review"
   },
   {
     "id": "meta-muse",

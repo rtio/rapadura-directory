@@ -9,7 +9,7 @@ Every platform points at Rapadura's hosted gateway ([rtio/rapadura](https://gith
 - `https://agents.rapadura.net/mcp/pages` — chat-scoped `pages` service (`7` tools + `ui://rapadura/*` MCP App cards) for consumer directories
 - `https://agents.rapadura.net/mcp` — full member `mcp` service (`20` static-site, domain, version, and operation tools) for IDEs, CLIs, and coding agents
 
-**Compatibility & readiness:** See the full generated [Compatibility Matrix](docs/compatibility-matrix.md) and [Unsupported Platforms](docs/unsupported-platforms.md). External marketplace submissions outside already-submitted Claude/ChatGPT drafts await explicit owner approval.
+**Compatibility & readiness:** See the full generated [Compatibility Matrix](docs/compatibility-matrix.md) and [Unsupported Platforms](docs/unsupported-platforms.md). Official MCP Registry (`v0.1.5`, feeding VS Code & GitHub MCP Registry), ClawHub (`v0.1.5`), Glama.ai, and Gemini CLI Extensions Gallery are **live**; ChatGPT/OpenAI Plugins, Claude Directory, Meta Muse, Cursor, Grok (`xai-org/plugin-marketplace#2516`), GitHub Copilot CLI (`github/awesome-copilot#6887`), and Cline MCP Marketplace (`cline/mcp-marketplace#4605`) are **submitted / in review**; Microsoft 365 Copilot supports sideloading in eligible tenants (with Entra/Teams `OAuthPluginVault` and Teams App ID), while Copilot Store publishing remains gated on a company/commercial Microsoft Partner Center account.
 
 ## Use it now
 
@@ -35,10 +35,20 @@ Install directly from this public repository without waiting for external store 
   ```bash
   agy plugin install ./platforms/antigravity/rapadura
   ```
+- **ClawHub (`@rtio`):**
+  ```bash
+  clawhub install rapadura-sites
+  clawhub install rapadura-pages
+  ```
+- **Gemini CLI:**
+  ```bash
+  gemini extensions install https://github.com/rtio/rapadura-directory --ref v0.1.5
+  ```
 - **Agent Skills (`agentskills.io`):**
   ```bash
   npx skills add rtio/rapadura-directory
   ```
+- **Official MCP Registry (`registry.modelcontextprotocol.io`):** `net.rapadura/mcp` & `net.rapadura/pages` (`v0.1.5`, also indexed in VS Code `@type:mcp` and GitHub MCP Registry).
 - **One-click IDE installs & universal client configs:** See [Cursor deeplinks](platforms/cursor/deeplinks.md), [VS Code deeplinks](platforms/copilot/deeplinks.md), [Gemini CLI](platforms/gemini/submission.md), [Grok](platforms/grok/submission.md), [Muse](platforms/muse/submission.md), and [Universal MCP clients](platforms/clients/README.md).
 
 You need an approved Rapadura account with active `PHPcomRapadura` GitHub membership (request access via [r@rapadura.net](mailto:r@rapadura.net)). See [claude/plugin/README.md](claude/plugin/README.md).
@@ -51,6 +61,13 @@ You need an approved Rapadura account with active `PHPcomRapadura` GitHub member
 | **Claude directory, plugin bundle** | `claude/plugin/` from this public repo | Tagging `vX.Y.Z` fast-forwards `origin/release`. Claude checks `release` automatically (~every 6h); with `Auto-publish: Yes`, later versions that pass checks publish or enter review automatically. *(Icon locks on first submit.)* | Fast-forwards `origin/release` on every `vX.Y.Z` tag | First submit + **Request publishing** on v1; Anthropic's review |
 | **Claude directory, MCP connector** | the server URL | **Manual in portal.** `/directory/manage/rapadura/edit` is form-managed, not git-tracked. MCP URL or OAuth scope changes need gateway deploy + portal edit. | Checks the server's contract daily | First submission ([claude/submission.md](claude/submission.md)) + manual portal edits |
 | **OpenAI Plugins directory** (ChatGPT and Codex) | the ZIP from `chatgpt/` | **Manual upload.** Download the ZIP from the GitHub Release, then **Upload new version → Submit for review → Publish** in the dashboard. | Builds the ZIP and attaches it to the GitHub Release | Upload, domain/MCP verify, submit, publish |
+| **Official MCP Registry** (`registry.modelcontextprotocol.io`) | `net.rapadura/mcp`, `net.rapadura/pages` | **Live (`v0.1.5`).** Published via `mcp-publisher` DNS Ed25519 key (`rapadura.net`); feeds VS Code `@type:mcp` & GitHub MCP Registry. | Validates `server.*.json` parity & live contract daily | Run `mcp-publisher publish` on releases |
+| **ClawHub** (`clawhub.ai`) | `@rtio/rapadura-sites`, `@rtio/rapadura-pages` | **Live (`v0.1.5`).** Published via `clawhub skill publish`. | Validates `skills/` & frontmatter on every PR | Publish new skill versions (`clawhub login`) |
+| **Gemini CLI Extensions Gallery** (`geminicli.com`) | Root `gemini-extension.json` & `platforms/gemini/rapadura/` | **Live & indexed.** Auto-indexed via `gemini-cli-extension` repo topic (`gemini extensions install https://github.com/rtio/rapadura-directory --ref v0.1.5`; standalone tarball `rapadura-gemini-v0.1.5.tar.gz` attached on releases). | Validates extension manifest & builds tarball on tags | Tag `vX.Y.Z` release |
+| **Glama.ai** (`glama.ai`) | `net.rapadura/mcp`, `net.rapadura/pages` | **Live.** Auto-indexed from Official MCP Registry / remote endpoints. | Checks `/mcp` & `/mcp/pages` discovery contract daily | Nothing (updates automatically) |
+| **Meta Muse** (`platform.muse.ai`) | Hosted `/mcp/pages` connector (`bdf8ca7e-4728-4e79-bba3-6305176dfc30`) | **Submitted / In review.** Host verified (`/.well-known/muse-challenge/{token}`) with OAuth DCR (`pages` scope). | Validates `/mcp/pages` contract daily | Portal configuration & test users ([platforms/muse/submission.md](platforms/muse/submission.md)) |
+| **Cursor Marketplace** (`cursor.com/marketplace/publish`) | `platforms/cursor/rapadura/` & publisher handle `rapadura` | **Submitted / In review.** Publisher application submitted `2026-12-09`; awaiting Cursor security/privacy review. | Validates Cursor plugin manifest & deeplinks | Submit/update via [platforms/cursor/submission.md](platforms/cursor/submission.md) |
+| **Community PR/Issue Marketplaces** (`xai-org/plugin-marketplace`, `github/awesome-copilot`, `cline/mcp-marketplace`) | Native plugin / MCP marketplace entries | **Submitted / Open.** Tracked in `xai-org/plugin-marketplace#2516`, `github/awesome-copilot#6887`, and `cline/mcp-marketplace#4605`. | Validates plugin packages & generated JSON | Bump upstream PRs/issues after tags |
 
 Tool and view changes ship with the gateway: ChatGPT and Claude read tools and views live when they connect, and OpenAI rescans the server continuously/daily (new tools wait for OpenAI approval, while Claude's connector snapshot refreshes only on manual portal re-sync). A release here is for what the listings themselves say: name, copy, icon, URLs, scope, version.
 

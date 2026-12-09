@@ -15,4 +15,4 @@ Status: **Prepared template / blocked on Partner Center & Teams OAuth vault regi
 
 1. **OAuth client registration in Teams Developer Portal:** Register an `OAuthPluginVault` configuration wrapping Rapadura's OAuth 2.1 endpoints (`/.well-known/oauth-authorization-server`) and substitute `${{OAUTH_CLIENT_REGISTRATION_ID}}` during Agents Toolkit provisioning.
 2. **Teams App ID:** Generate/bind `${{TEAMS_APP_ID}}` via Microsoft 365 Agents Toolkit in VS Code or Teams Developer Portal.
-3. **Tenant test & Partner Center review:** Validate in a sandbox Microsoft 365 tenant before submitting through [Microsoft Partner Center](https://partner.microsoft.com) for the Copilot Store (requires commercial developer verification and dedicated reviewer credentials entered only in Partner Center).
+3. **Tenant test & Partner Center review:** Validate in a sandbox Microsoft 365 tenant before submitting through [Microsoft Partner Center](https://partner.microsoft.com) for the Copilot Store (requires a company/commercial Microsoft Partner Center account, commercial developer verification, and dedicated reviewer credentials entered only in Partner Center).
