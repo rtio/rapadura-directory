@@ -42,7 +42,7 @@ Install directly from this public repository without waiting for external store 
   ```
 - **Gemini CLI:**
   ```bash
-  gemini extensions install https://github.com/rtio/rapadura-directory/releases/download/v0.1.5/rapadura-gemini-v0.1.5.tar.gz
+  gemini extensions install https://github.com/rtio/rapadura-directory --ref v0.1.5
   ```
 - **Agent Skills (`agentskills.io`):**
   ```bash
@@ -63,7 +63,7 @@ You need an approved Rapadura account with active `PHPcomRapadura` GitHub member
 | **OpenAI Plugins directory** (ChatGPT and Codex) | the ZIP from `chatgpt/` | **Manual upload.** Download the ZIP from the GitHub Release, then **Upload new version → Submit for review → Publish** in the dashboard. | Builds the ZIP and attaches it to the GitHub Release | Upload, domain/MCP verify, submit, publish |
 | **Official MCP Registry** (`registry.modelcontextprotocol.io`) | `net.rapadura/mcp`, `net.rapadura/pages` | **Live (`v0.1.5`).** Published via `mcp-publisher` DNS Ed25519 key (`rapadura.net`); feeds VS Code `@type:mcp` & GitHub MCP Registry. | Validates `server.*.json` parity & live contract daily | Run `mcp-publisher publish` on releases |
 | **ClawHub** (`clawhub.ai`) | `@rtio/rapadura-sites`, `@rtio/rapadura-pages` | **Live (`v0.1.5`).** Published via `clawhub skill publish`. | Validates `skills/` & frontmatter on every PR | Publish new skill versions (`clawhub login`) |
-| **Gemini CLI Extensions Gallery** (`geminicli.com`) | `platforms/gemini/rapadura/` | **Live & indexed.** Indexed via `gemini-cli-extension` repo topic and release tarball (`rapadura-gemini-v0.1.5.tar.gz`). | Validates extension manifest & builds tarball on tags | Tag `vX.Y.Z` release |
+| **Gemini CLI Extensions Gallery** (`geminicli.com`) | Root `gemini-extension.json` & `platforms/gemini/rapadura/` | **Live & indexed.** Auto-indexed via `gemini-cli-extension` repo topic (`gemini extensions install https://github.com/rtio/rapadura-directory --ref v0.1.5`; standalone tarball `rapadura-gemini-v0.1.5.tar.gz` attached on releases). | Validates extension manifest & builds tarball on tags | Tag `vX.Y.Z` release |
 | **Glama.ai** (`glama.ai`) | `net.rapadura/mcp`, `net.rapadura/pages` | **Live.** Auto-indexed from Official MCP Registry / remote endpoints. | Checks `/mcp` & `/mcp/pages` discovery contract daily | Nothing (updates automatically) |
 | **Meta Muse** (`platform.muse.ai`) | Hosted `/mcp/pages` connector (`bdf8ca7e-4728-4e79-bba3-6305176dfc30`) | **Submitted / In review.** Host verified (`/.well-known/muse-challenge/{token}`) with OAuth DCR (`pages` scope). | Validates `/mcp/pages` contract daily | Portal configuration & test users ([platforms/muse/submission.md](platforms/muse/submission.md)) |
 | **Cursor Marketplace** (`cursor.com/marketplace/publish`) | `platforms/cursor/rapadura/` & publisher handle `rapadura` | **Submitted / In review.** Publisher application submitted `2026-12-09`; awaiting Cursor security/privacy review. | Validates Cursor plugin manifest & deeplinks | Submit/update via [platforms/cursor/submission.md](platforms/cursor/submission.md) |

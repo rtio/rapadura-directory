@@ -17,9 +17,10 @@ Status:
 ### Install locally or from release
 
 ```bash
+# From GitHub (root gemini-extension.json — /mcp and /mcp/pages):
+gemini extensions install https://github.com/rtio/rapadura-directory --ref v0.1.5
+# Or install the standalone /mcp bundle from a local checkout (or extracted release tarball):
 gemini extensions install ./platforms/gemini/rapadura
-# Or from a tagged GitHub Release tarball:
-gemini extensions install https://github.com/rtio/rapadura-directory/releases/download/vX.Y.Z/rapadura-gemini-vX.Y.Z.tar.gz
 ```
 
 Inside Gemini CLI, run `/mcp auth rapadura` to sign in via OAuth 2.1 + PKCE (`S256`).
