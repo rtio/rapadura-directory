@@ -218,11 +218,11 @@
     "status": "Submitted / In review with Meta",
     "services": ["pages"],
     "capabilitiesSummary": "7 `/mcp/pages` tools categorized cleanly by read vs. sensitive-write risk + 512×512 PNG logo",
-    "authAndOnboarding": "OAuth 2.1 account linking configured in `platform.muse.ai` (credentials stored in Meta Secure Credentials Store)",
+    "authAndOnboarding": "OAuth 2.1 + PKCE S256 + DCR (`Muse registers its own client`, scope `pages`) with verified host challenge (`/.well-known/muse-challenge/{token}`)",
     "installLinkOrCommand": "Pending directory approval; users can test via Muse Custom Connector",
-    "submissionLink": "[platform.muse.ai/submissions](https://platform.muse.ai/submissions) ([platforms/muse/submission.md](../platforms/muse/submission.md))",
+    "submissionLink": "[platform.muse.ai/submissions](https://platform.muse.ai/submissions) (`bdf8ca7e-4728-4e79-bba3-6305176dfc30`, [platforms/muse/submission.md](../platforms/muse/submission.md))",
     "artifacts": ["platforms/muse/submission.md", "platforms/muse/icon-512.png"],
-    "limitationsAndBlockers": "`Rapadura Pages` connector submitted `2026-12-07` on `platform.muse.ai` (`Submitted`); awaiting Meta functional/security review"
+    "limitationsAndBlockers": "`Rapadura Pages` connector (`/mcp/pages`) host-verified via `/.well-known/muse-challenge/{token}` and submitted `2026-12-09` on `platform.muse.ai` with OAuth DCR (`pages` scope) and two non-2FA test users configured in portal; awaiting Meta functional/security review"
   },
   {
     "id": "muse-code",
