@@ -22,9 +22,9 @@ Single-source-of-truth compatibility matrix for **Rapadura** (`v0.1.5`) across *
 - **Git marketplace live / OpenAI Plugins in review:** 1
 - **Live & active (v0.1.5):** 1
 - **Live & indexed on geminicli.com/extensions:** 1
+- **Live on ClawHub (v0.1.5):** 1
 - **Live on Glama.ai / Smithery self-serve retired:** 1
 - **Live via Official MCP Registry (v0.1.5):** 1
-- **Prepared / ready for ClawHub publication:** 1
 - **Prepared / validated with agy CLI:** 1
 - **Prepared template / blocked on Partner Center & Entra vault:** 1
 - **Ready for self-serve / Enterprise; public gallery vetted:** 1
@@ -86,7 +86,7 @@ Single-source-of-truth compatibility matrix for **Rapadura** (`v0.1.5`) across *
 | **Amazon Kiro** (AWS / Amazon)<br>Kiro `.kiro/settings/mcp.json` Remote HTTP MCP | Prepared / ready to use | `mcp`: 20 `/mcp` tools inside Kiro IDE & spec-driven workflows | OAuth / Bearer header in `.kiro/settings/mcp.json` | **Install / Use:** Copy `platforms/clients/configs/kiro-mcp.json` to `.kiro/settings/mcp.json`<br>**Submit / Portal:** Kiro MCP directory ([kiro.dev](https://kiro.dev)) / self-serve config | Curated publisher listing requires partner contact; JSON config works immediately |
 | **Goose** (Block)<br>Streamable HTTP Remote Extension (`streamable_http`) | Prepared / ready to use | `mcp`: 20 `/mcp` tools in Goose CLI & Goose Desktop | `goose configure` or env-injected Bearer token in `platforms/clients/configs/goose-extension.yaml` | **Install / Use:** Use `goose configure` → Remote Extension (`Streamable HTTP`) or load `goose-extension.yaml`<br>**Submit / Portal:** Open-source client; no central closed store required | None for Streamable HTTP remote extensions |
 | **Raycast AI** (Raycast)<br>Remote HTTP MCP with Dynamic OAuth DCR | Prepared / ready to use | `pages` `mcp`: 7 `/mcp/pages` or 20 `/mcp` tools in Raycast AI Chat & Quick AI | Raycast `Install MCP Server` → Transport `HTTP` → OAuth `Dynamic` (matches Rapadura DCR) | **Install / Use:** Run `Manage MCP Servers` in Raycast with `https://agents.rapadura.net/mcp` (or `/mcp/pages`)<br>**Submit / Portal:** Raycast Extension / MCP Registry ([raycast.com](https://www.raycast.com)) | Raycast AI requires Raycast Pro on macOS/Windows |
-| **OpenClaw & ClawHub** (OpenClaw Community)<br>`streamable-http` MCP Gateway Config + ClawHub `SKILL.md` Skills | Prepared / ready for ClawHub publication | `mcp` `pages`: 20 `/mcp` tools inside OpenClaw gateways + `rapadura-sites` & `rapadura-pages` skills ready for `clawhub skill publish` | OAuth or `Authorization: Bearer $RAPADURA_TOKEN` in OpenClaw `mcp.servers` | **Install / Use:** Apply `platforms/clients/configs/openclaw-mcp.json` or `clawhub skill publish` on `skills/`<br>**Submit / Portal:** [clawhub.ai](https://clawhub.ai) / `clawhub login && clawhub skill publish` | Awaiting optional owner approval to publish skills to ClawHub CLI registry |
+| **OpenClaw & ClawHub** (OpenClaw Community)<br>`streamable-http` MCP Gateway Config + ClawHub `SKILL.md` Skills | Live on ClawHub (v0.1.5) | `mcp` `pages`: 20 `/mcp` tools inside OpenClaw gateways + `rapadura-sites` & `rapadura-pages` skills live on ClawHub (`v0.1.5`) | OAuth or `Authorization: Bearer $RAPADURA_TOKEN` in OpenClaw `mcp.servers` | **Install / Use:** `clawhub install rapadura-sites` / `clawhub install rapadura-pages` (plus `platforms/clients/configs/openclaw-mcp.json`)<br>**Submit / Portal:** [clawhub.ai/rtio/skills/rapadura-sites](https://clawhub.ai/rtio/skills/rapadura-sites) & [rapadura-pages](https://clawhub.ai/rtio/skills/rapadura-pages) | Both skills published live at `v0.1.5` under `@rtio` on `2026-12-09` (`rapadura-pages` `clean` in ClawScan; `rapadura-sites` flagged `suspicious` by `clawhub skill verify` due to `curl \| sh` setup guidance and `review.llm_review` flag) |
 
 ## Related documentation
 

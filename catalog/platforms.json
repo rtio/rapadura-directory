@@ -425,14 +425,14 @@
     "vendor": "OpenClaw Community",
     "category": "Other MCP Clients & Ecosystem Directories",
     "integrationType": "`streamable-http` MCP Gateway Config + ClawHub `SKILL.md` Skills",
-    "status": "Prepared / ready for ClawHub publication",
+    "status": "Live on ClawHub (v0.1.5)",
     "services": ["mcp", "pages"],
-    "capabilitiesSummary": "20 `/mcp` tools inside OpenClaw gateways + `rapadura-sites` & `rapadura-pages` skills ready for `clawhub skill publish`",
+    "capabilitiesSummary": "20 `/mcp` tools inside OpenClaw gateways + `rapadura-sites` & `rapadura-pages` skills live on ClawHub (`v0.1.5`)",
     "authAndOnboarding": "OAuth or `Authorization: Bearer $RAPADURA_TOKEN` in OpenClaw `mcp.servers`",
-    "installLinkOrCommand": "Apply `platforms/clients/configs/openclaw-mcp.json` or `clawhub skill publish` on `skills/`",
-    "submissionLink": "[clawhub.ai](https://clawhub.ai) / `clawhub login && clawhub skill publish`",
-    "artifacts": ["platforms/clients/configs/openclaw-mcp.json", "skills/rapadura-sites/SKILL.md", "platforms/clients/README.md"],
-    "limitationsAndBlockers": "Awaiting optional owner approval to publish skills to ClawHub CLI registry"
+    "installLinkOrCommand": "`clawhub install rapadura-sites` / `clawhub install rapadura-pages` (plus `platforms/clients/configs/openclaw-mcp.json`)",
+    "submissionLink": "[clawhub.ai/rtio/skills/rapadura-sites](https://clawhub.ai/rtio/skills/rapadura-sites) & [rapadura-pages](https://clawhub.ai/rtio/skills/rapadura-pages)",
+    "artifacts": ["platforms/clients/configs/openclaw-mcp.json", "skills/rapadura-sites/SKILL.md", "skills/rapadura-pages/SKILL.md", "platforms/clients/README.md"],
+    "limitationsAndBlockers": "Both skills published live at `v0.1.5` under `@rtio` on `2026-12-09` (`rapadura-pages` `clean` in ClawScan; `rapadura-sites` flagged `suspicious` by `clawhub skill verify` due to `curl | sh` setup guidance and `review.llm_review` flag)"
   },
   {
     "id": "smithery-glama",
