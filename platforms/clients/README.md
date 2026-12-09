@@ -23,10 +23,10 @@ Every remote config under [`configs/`](configs/) is generated deterministically 
 - **Cline MCP Marketplace (submitted):** Issue [`cline/mcp-marketplace#4605`](https://github.com/cline/mcp-marketplace/issues/4605) filed against [cline/mcp-marketplace](https://github.com/cline/mcp-marketplace).
 - **Glama.ai (live):** Auto-indexed remote connector pages at `https://glama.ai/mcp/connectors/net.rapadura/mcp` and `https://glama.ai/mcp/connectors/net.rapadura/pages`.
 - **Smithery (`smithery.ai/future`):** Self-serve MCP Proxy, accounts, API keys, and CLI (`smithery mcp publish`) shut down on `2026-10-31`; `smithery.ai` now operates as a curated non-proxied directory powered by Arcade.dev.
-- **ClawHub (OpenClaw skills — pending owner login):** Ready to publish `skills/rapadura-sites` and `skills/rapadura-pages` after `clawhub login`:
+- **ClawHub (OpenClaw skills — live, `v0.1.5`):** Published under `@rtio` at [`clawhub.ai/rtio/skills/rapadura-sites`](https://clawhub.ai/rtio/skills/rapadura-sites) and [`clawhub.ai/rtio/skills/rapadura-pages`](https://clawhub.ai/rtio/skills/rapadura-pages):
   ```bash
-  clawhub skill publish skills/rapadura-sites
-  clawhub skill publish skills/rapadura-pages
+  clawhub install rapadura-sites
+  clawhub install rapadura-pages
   ```
 - **Agent Skills CLI (`agentskills.io` — live):** Already installable directly from this repo:
   ```bash
