@@ -2,7 +2,7 @@
 
 Status:
 - **Muse Code (Developer CLI/Agent):** Prepared / ready to use immediately (`muse-code-settings.json` + `.agents/skills/`).
-- **Consumer Muse (Muse Connector Platform):** Prepared / ready for portal submission on `platform.muse.ai` (awaiting owner approval — not submitted yet).
+- **Consumer Muse (Muse Connector Platform):** **Submitted / In review with Meta** (`Rapadura Pages`, submitted `2026-12-07` at `https://platform.muse.ai/submissions`).
 
 ## 1. Consumer Muse (`platform.muse.ai`) Portal Map
 

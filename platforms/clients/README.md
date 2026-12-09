@@ -18,20 +18,17 @@ Every remote config under [`configs/`](configs/) is generated deterministically 
 | **OpenClaw** | [`configs/openclaw-mcp.json`](configs/openclaw-mcp.json) | Add `mcp.servers` (`transport: streamable-http`) to OpenClaw config |
 | **xAI Developer API** | [`configs/xai-api-remote-mcp.json`](configs/xai-api-remote-mcp.json) | Pass as `tools` payload in xAI SDK / Responses API calls |
 
-## Optional community directories (awaiting owner approval — not submitted)
+## Ecosystem directories & submission status
 
-- **ClawHub (OpenClaw skills):** Publish `skills/rapadura-sites` and `skills/rapadura-pages` after `clawhub login`:
+- **Cline MCP Marketplace (submitted):** Issue [`cline/mcp-marketplace#4605`](https://github.com/cline/mcp-marketplace/issues/4605) filed against [cline/mcp-marketplace](https://github.com/cline/mcp-marketplace).
+- **Glama.ai (live):** Auto-indexed remote connector pages at `https://glama.ai/mcp/connectors/net.rapadura/mcp` and `https://glama.ai/mcp/connectors/net.rapadura/pages`.
+- **Smithery (`smithery.ai/future`):** Self-serve MCP Proxy, accounts, API keys, and CLI (`smithery mcp publish`) shut down on `2026-10-31`; `smithery.ai` now operates as a curated non-proxied directory powered by Arcade.dev.
+- **ClawHub (OpenClaw skills — pending owner login):** Ready to publish `skills/rapadura-sites` and `skills/rapadura-pages` after `clawhub login`:
   ```bash
   clawhub skill publish skills/rapadura-sites
   clawhub skill publish skills/rapadura-pages
   ```
-- **Smithery:** Register remote Streamable HTTP server endpoints:
-  ```bash
-  smithery mcp publish https://agents.rapadura.net/mcp -n net.rapadura/mcp
-  smithery mcp publish https://agents.rapadura.net/mcp/pages -n net.rapadura/pages
-  ```
-- **Glama.ai:** Add public remote server references pointing to `https://agents.rapadura.net/mcp` and `https://agents.rapadura.net/mcp/pages` via the Glama dashboard.
-- **Agent Skills CLI (`agentskills.io`):** Already installable directly from this repo:
+- **Agent Skills CLI (`agentskills.io` — live):** Already installable directly from this repo:
   ```bash
   npx skills add rtio/rapadura-directory
   ```

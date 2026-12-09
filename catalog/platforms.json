@@ -5,14 +5,14 @@
     "vendor": "OpenAI",
     "category": "Consumer Chat & Autonomous Agents",
     "integrationType": "OpenAI Plugins ZIP + Remote Streamable HTTP MCP + MCP Apps UI",
-    "status": "Draft uploaded & connected / awaiting review details & submission",
+    "status": "Submitted / In review with OpenAI",
     "services": ["pages"],
     "capabilitiesSummary": "7 page tools (`list_pages`, `get_page`, `publishing_options`, `reserve_page`, `publish_page`, `get_publish_status`, `list_publish_operations`) plus 3 in-chat MCP App cards",
     "authAndOnboarding": "OAuth 2.1 + PKCE S256 + DCR (`pages` scope), GitHub org check",
     "installLinkOrCommand": "[chatgpt/README.md](../chatgpt/README.md) (`Upload new version` ZIP from GitHub Release)",
-    "submissionLink": "[platform.openai.com/plugins](https://platform.openai.com/plugins)",
+    "submissionLink": "[platform.openai.com/plugins](https://platform.openai.com/plugins) (`plugin_asdk_app_6b185cc46e0c8191840d8c939c2089cd`)",
     "artifacts": ["chatgpt/build.py", "chatgpt/listing.json", "chatgpt/plugin.template.json", "chatgpt/mcp.template.json"],
-    "limitationsAndBlockers": "Domain verified and `v0.1.5` MCP Connect scan passed (`7` tools, `0` MCP findings); open submission gates (reviewer credentials, demo video URL, access-request route, R-01/R-06/R-07 policy/eligibility/surface checks, live acceptance runs, and portable MCP 1.0.0 `extensions` conflict) remain tracked in [chatgpt/README.md](../chatgpt/README.md#public-listing-facts-and-owner-only-blockers) and [release-evidence/gates.md](../release-evidence/gates.md); manual ZIP upload on each release"
+    "limitationsAndBlockers": "Submitted `v0.1.5` (`0.1.5 · In review`) on `2026-12-08` with verified domain (`agents.rapadura.net`), MCP Connect scan (`7` tools, `0` findings), reviewer credentials entered in portal, and `v0.1.5` walkthrough video attached; open post-submission/release-evidence gates (OpenAI review outcome, R-01/R-06/R-07 policy/eligibility/surface checks, live desktop/mobile acceptance runs, and portable MCP 1.0.0 `extensions` conflict) remain tracked in [chatgpt/README.md](../chatgpt/README.md#public-listing-facts-and-owner-only-blockers) and [release-evidence/gates.md](../release-evidence/gates.md)"
   },
   {
     "id": "openai-codex",
@@ -20,14 +20,14 @@
     "vendor": "OpenAI",
     "category": "IDE & Coding Agents",
     "integrationType": "Codex Native Plugin + Agent Marketplace + OpenAI Plugins Directory",
-    "status": "Prepared / ready for publication",
+    "status": "Git marketplace live / OpenAI Plugins in review",
     "services": ["mcp", "pages"],
     "capabilitiesSummary": "20 static-site & domain MCP tools (`/mcp`) + both Agent Skills (`rapadura-sites`, `rapadura-pages`); inherits `/mcp/pages` when OpenAI Plugins ZIP is published",
     "authAndOnboarding": "OAuth 2.1 + PKCE S256 + DCR (`mcp` or `pages` scope) or local `rapadura mcp` stdio",
     "installLinkOrCommand": "`codex plugin marketplace add rtio/rapadura-directory` (or `platforms/codex/rapadura/`)",
     "submissionLink": "[platform.openai.com/plugins](https://platform.openai.com/plugins) & [codex submission](../platforms/codex/submission.md)",
     "artifacts": [".agents/plugins/marketplace.json", "platforms/codex/rapadura/.codex-plugin/plugin.json", "platforms/codex/rapadura/.mcp.json"],
-    "limitationsAndBlockers": "Public OpenAI directory listing shares ChatGPT blockers above; Codex Git marketplace works immediately once owner installs/adds repo"
+    "limitationsAndBlockers": "Public OpenAI directory listing shares ChatGPT `v0.1.5` review started `2026-12-08`; Codex Git marketplace works immediately once owner installs/adds repo"
   },
   {
     "id": "openai-dots",
@@ -35,14 +35,14 @@
     "vendor": "OpenAI",
     "category": "Consumer Chat & Autonomous Agents",
     "integrationType": "Inherited via OpenAI Plugins Directory + `.agents/skills/`",
-    "status": "Covered via OpenAI Plugins; awaiting OpenAI submission",
+    "status": "Covered via OpenAI Plugins; in review with OpenAI",
     "services": ["pages"],
     "capabilitiesSummary": "Background autonomous access to all 7 `/mcp/pages` tools + Agent Skills when installed on ChatGPT account",
     "authAndOnboarding": "OAuth 2.1 user grant inherited from ChatGPT / OpenAI Plugins connection",
     "installLinkOrCommand": "Enable published OpenAI Plugin on ChatGPT account ([platforms/dots/README.md](../platforms/dots/README.md))",
     "submissionLink": "[platform.openai.com/plugins](https://platform.openai.com/plugins) (same submission as ChatGPT)",
     "artifacts": ["platforms/dots/README.md", ".agents/skills/rapadura-pages/SKILL.md"],
-    "limitationsAndBlockers": "No standalone Dots marketplace; shares ChatGPT Plugins blockers + autonomous safety confirmation gates recommended"
+    "limitationsAndBlockers": "No standalone Dots marketplace; shares ChatGPT `v0.1.5` review (`0.1.5 · In review` submitted `2026-12-08`) + autonomous safety confirmation gates recommended"
   },
   {
     "id": "claude-web",
@@ -95,14 +95,14 @@
     "vendor": "Anysphere",
     "category": "IDE & Coding Agents",
     "integrationType": "Native Cursor Plugin & Marketplace + `.mdc` Rule + One-Click Deeplinks",
-    "status": "Prepared / ready for publication",
+    "status": "Submitted / In review with Cursor",
     "services": ["mcp", "pages"],
     "capabilitiesSummary": "20 `/mcp` tools via remote HTTP (`mcp.json`), persistent `.mdc` safety rule, both skills (`rapadura-sites`, `rapadura-pages`), plus `/mcp` & `/mcp/pages` `cursor://` deeplinks",
     "authAndOnboarding": "OAuth 2.1 DCR (`mcp` scope) or local `rapadura mcp` stdio",
     "installLinkOrCommand": "One-click links in [platforms/cursor/deeplinks.md](../platforms/cursor/deeplinks.md) or `~/.cursor/plugins/local`",
     "submissionLink": "[cursor.com/marketplace/publish](https://www.cursor.com/marketplace/publish) ([platforms/cursor/submission.md](../platforms/cursor/submission.md))",
     "artifacts": [".cursor-plugin/marketplace.json", "platforms/cursor/rapadura/.cursor-plugin/plugin.json", "platforms/cursor/rapadura/mcp.json", "platforms/cursor/deeplinks.md"],
-    "limitationsAndBlockers": "Awaiting owner approval to submit via Cursor Marketplace portal (requires public repo + manual Cursor security/privacy review)"
+    "limitationsAndBlockers": "Publisher application submitted `2026-12-09` (`Rapadura Network` / handle `rapadura`) via `cursor.com/marketplace/publish`; awaiting Cursor security/privacy review"
   },
   {
     "id": "grok",
@@ -110,14 +110,14 @@
     "vendor": "xAI",
     "category": "IDE & Coding Agents",
     "integrationType": "Grok Build Plugin (`.grok-plugin/`) + `xai-org/plugin-marketplace` Entry + Custom BYOMCP + xAI API Config",
-    "status": "Prepared / ready for publication",
+    "status": "Submitted / PR open (xai-org/plugin-marketplace#2516)",
     "services": ["mcp", "pages"],
     "capabilitiesSummary": "20 `/mcp` tools + skills in Grok Build/Grok Bot; `/mcp/pages` via `grok.com/connectors` BYOMCP; xAI Responses API `mcp` config",
     "authAndOnboarding": "OAuth 2.1 DCR interactive cache (`~/.grok/mcp_credentials.json`) or `--header \"Authorization: Bearer rpd_…\"`",
     "installLinkOrCommand": "`grok plugin install rapadura` (from local/repo `.grok-plugin/marketplace.json`) or Custom Connector at [grok.com/connectors](https://grok.com/connectors)",
-    "submissionLink": "[github.com/xai-org/plugin-marketplace](https://github.com/xai-org/plugin-marketplace) ([platforms/grok/submission.md](../platforms/grok/submission.md))",
+    "submissionLink": "[xai-org/plugin-marketplace#2516](https://github.com/xai-org/plugin-marketplace/pull/2516) ([platforms/grok/submission.md](../platforms/grok/submission.md))",
     "artifacts": [".grok-plugin/marketplace.json", "platforms/grok/rapadura/.grok-plugin/plugin.json", "platforms/grok/xai-marketplace-entry.json", "platforms/grok/submission.md"],
-    "limitationsAndBlockers": "`xai-org/plugin-marketplace` requires PR with full 40-char commit SHA pin after merge; Grok Bot plugin compatibility declared cleanly"
+    "limitationsAndBlockers": "PR `#2516` open against `xai-org/plugin-marketplace` pinned to `v0.1.5` (`6c78bbafcd79425f7c933f8cfba0ef5dc07dd8b5`); awaiting xAI maintainer merge"
   },
   {
     "id": "gemini-cli",
@@ -125,14 +125,14 @@
     "vendor": "Google",
     "category": "IDE & Coding Agents",
     "integrationType": "Gemini CLI Extension (`gemini-extension.json` + `GEMINI.md` + `skills/`)",
-    "status": "Prepared / ready for publication",
+    "status": "Live & indexed on geminicli.com/extensions",
     "services": ["mcp", "pages"],
     "capabilitiesSummary": "Remote Streamable HTTP `/mcp` via `httpUrl` + context & `rapadura-sites` skill in standalone archive; root `gemini-extension.json` adds `/mcp/pages` for `rapadura-pages`",
     "authAndOnboarding": "OAuth 2.1 discovery (`authProviderType: \"oauth\"`, `mcp` / `pages` scopes) via `/mcp auth`",
     "installLinkOrCommand": "`gemini extensions install <tarball-or-local-path>` ([platforms/gemini/submission.md](../platforms/gemini/submission.md))",
-    "submissionLink": "[geminicli.com/extensions](https://geminicli.com/extensions) (auto-indexed via GitHub topic `gemini-cli-extension`)",
+    "submissionLink": "[geminicli.com/extensions](https://geminicli.com/extensions/?q=rapadura) (auto-indexed via GitHub topic `gemini-cli-extension`)",
     "artifacts": ["gemini-extension.json", "platforms/gemini/rapadura/gemini-extension.json", "platforms/gemini/rapadura/GEMINI.md", "platforms/gemini/submission.md"],
-    "limitationsAndBlockers": "Root `gemini-extension.json` (both `/mcp` and `/mcp/pages`) and standalone `/mcp` release archive ready; owner must set and verify GitHub topic `gemini-cli-extension` after merge to enable `geminicli.com/extensions` indexing"
+    "limitationsAndBlockers": "GitHub topic `gemini-cli-extension` set and live listing confirmed at `geminicli.com/extensions/?q=rapadura`"
   },
   {
     "id": "antigravity",
@@ -170,14 +170,14 @@
     "vendor": "GitHub / Microsoft",
     "category": "IDE & Coding Agents",
     "integrationType": "Agent Plugins 1.0 Native Plugin + `.github/plugin/marketplace.json`",
-    "status": "Prepared / ready for publication",
+    "status": "Submitted / Intake passed (github/awesome-copilot#6887)",
     "services": ["mcp", "pages"],
     "capabilitiesSummary": "20 `/mcp` tools (`streamable-http` in portable `mcp.json`), both shared skills (`rapadura-sites`, `rapadura-pages`), and strict Agent Plugins 1.0 compliance",
     "authAndOnboarding": "OAuth 2.1 DCR (`mcp` scope) or local `rapadura mcp` in `~/.copilot/mcp-config.json`",
     "installLinkOrCommand": "`copilot plugin marketplace add rtio/rapadura-directory` then `copilot plugin install rapadura@rapadura`",
-    "submissionLink": "[github.com/github/awesome-copilot](https://github.com/github/awesome-copilot) ([platforms/copilot/submission.md](../platforms/copilot/submission.md))",
+    "submissionLink": "[github/awesome-copilot#6887](https://github.com/github/awesome-copilot/issues/6887) ([platforms/copilot/submission.md](../platforms/copilot/submission.md))",
     "artifacts": [".github/plugin/marketplace.json", "platforms/copilot/rapadura/plugin.json", "platforms/copilot/rapadura/mcp.json", "platforms/copilot/copilot-cli-mcp-config.json"],
-    "limitationsAndBlockers": "Submit via `github/awesome-copilot` external plugin review workflow (`github/copilot-plugins` is archived); local Git marketplace installs directly from this repo"
+    "limitationsAndBlockers": "Intake issue `#6887` (`external-plugin`, `ready-for-review`) open in `github/awesome-copilot` and updated to `v0.1.5` (`6c78bbafcd79425f7c933f8cfba0ef5dc07dd8b5`); awaiting maintainer review"
   },
   {
     "id": "vscode-copilot",
@@ -185,14 +185,14 @@
     "vendor": "Microsoft / GitHub",
     "category": "IDE & Coding Agents",
     "integrationType": "One-Click `vscode:mcp/install` Deeplinks + `.vscode/mcp.json` + Official MCP Registry Backing",
-    "status": "Prepared / ready for publication",
+    "status": "Live via Official MCP Registry (v0.1.5)",
     "services": ["mcp", "pages"],
     "capabilitiesSummary": "20 `/mcp` tools (`type: http`) or 7 `/mcp/pages` tools directly in VS Code Agent Mode & GitHub Copilot Chat",
     "authAndOnboarding": "Built-in VS Code OAuth 2.1 DCR flow with SecretStorage caching (`https://agents.rapadura.net/mcp`)",
     "installLinkOrCommand": "One-click links in [platforms/copilot/deeplinks.md](../platforms/copilot/deeplinks.md) & `platforms/copilot/vscode-mcp.json`",
-    "submissionLink": "[registry.modelcontextprotocol.io](https://registry.modelcontextprotocol.io) (feeds VS Code `@type:mcp` browser)",
+    "submissionLink": "[registry.modelcontextprotocol.io (`rapadura`)](https://registry.modelcontextprotocol.io/v0.1/servers?search=rapadura) (feeds VS Code `@type:mcp` browser)",
     "artifacts": ["platforms/copilot/vscode-mcp.json", "platforms/copilot/deeplinks.md", "platforms/mcp-registry/server.mcp.json"],
-    "limitationsAndBlockers": "VS Code Customization Marketplace discovers public servers from Official MCP Registry (`mcp-publisher` DNS/HTTP verification pending owner approval)"
+    "limitationsAndBlockers": "Published `net.rapadura/mcp` & `net.rapadura/pages` `v0.1.5` (`status: active`) on Official MCP Registry feeding VS Code `@type:mcp` and GitHub MCP Registry"
   },
   {
     "id": "m365-copilot",
@@ -215,14 +215,14 @@
     "vendor": "Meta",
     "category": "Consumer Chat & Autonomous Agents",
     "integrationType": "Muse Connector Platform Remote Streamable HTTP MCP",
-    "status": "Prepared / ready for portal submission",
+    "status": "Submitted / In review with Meta",
     "services": ["pages"],
     "capabilitiesSummary": "7 `/mcp/pages` tools categorized cleanly by read vs. sensitive-write risk + 512×512 PNG logo",
     "authAndOnboarding": "OAuth 2.1 account linking configured in `platform.muse.ai` (credentials stored in Meta Secure Credentials Store)",
     "installLinkOrCommand": "Pending directory approval; users can test via Muse Custom Connector",
-    "submissionLink": "[platform.muse.ai](https://platform.muse.ai) ([platforms/muse/submission.md](../platforms/muse/submission.md))",
+    "submissionLink": "[platform.muse.ai/submissions](https://platform.muse.ai/submissions) ([platforms/muse/submission.md](../platforms/muse/submission.md))",
     "artifacts": ["platforms/muse/submission.md", "platforms/muse/icon-512.png"],
-    "limitationsAndBlockers": "Awaiting owner submission on `platform.muse.ai` and Meta functional/security review; no `.muse-plugin` archive upload on consumer surface"
+    "limitationsAndBlockers": "`Rapadura Pages` connector submitted `2026-12-07` on `platform.muse.ai` (`Submitted`); awaiting Meta functional/security review"
   },
   {
     "id": "muse-code",
@@ -260,14 +260,14 @@
     "vendor": "Model Context Protocol / Linux Foundation",
     "category": "Open Registries & Standards",
     "integrationType": "Canonical `server.json` (`2025-12-11` schema) with `streamable-http` Remotes",
-    "status": "Prepared / ready for mcp-publisher",
+    "status": "Live & active (v0.1.5)",
     "services": ["pages", "mcp"],
     "capabilitiesSummary": "Authoritative machine-readable registry records for `net.rapadura/pages` and `net.rapadura/mcp` feeding VS Code, GitHub MCP Registry, and downstream clients",
     "authAndOnboarding": "Upstream discovery via `/.well-known/oauth-protected-resource/*` + OAuth 2.1 DCR",
     "installLinkOrCommand": "`mcp-publisher publish platforms/mcp-registry/server.mcp.json` & `server.pages.json`",
-    "submissionLink": "[registry.modelcontextprotocol.io](https://registry.modelcontextprotocol.io) ([platforms/mcp-registry/submission.md](../platforms/mcp-registry/submission.md))",
+    "submissionLink": "[registry.modelcontextprotocol.io (`rapadura`)](https://registry.modelcontextprotocol.io/v0.1/servers?search=rapadura) ([platforms/mcp-registry/submission.md](../platforms/mcp-registry/submission.md))",
     "artifacts": ["platforms/mcp-registry/server.pages.json", "platforms/mcp-registry/server.mcp.json", "platforms/mcp-registry/submission.md"],
-    "limitationsAndBlockers": "Requires one-time `net.rapadura` namespace DNS/HTTP verification and owner run of `mcp-publisher publish`"
+    "limitationsAndBlockers": "Verified `rapadura.net` DNS TXT Ed25519 key and published `v0.1.5` for both `net.rapadura/mcp` and `net.rapadura/pages` (`status: active`, `isLatest: true`)"
   },
   {
     "id": "agent-skills",
@@ -320,14 +320,14 @@
     "vendor": "Cline / Roo Code",
     "category": "Other MCP Clients & Ecosystem Directories",
     "integrationType": "Remote `streamableHttp` MCP Settings + Cline MCP Marketplace Entry",
-    "status": "Prepared / ready for submission",
+    "status": "Submitted / Issue open (cline/mcp-marketplace#4605)",
     "services": ["mcp"],
     "capabilitiesSummary": "20 `/mcp` tools over `streamableHttp` inside VS Code / JetBrains sidebars",
     "authAndOnboarding": "OAuth 2.1 DCR or `Authorization: Bearer rpd_…` header",
     "installLinkOrCommand": "Merge `platforms/clients/configs/cline-mcp-settings.json` in Cline / Roo MCP settings",
-    "submissionLink": "[github.com/cline/mcp-marketplace](https://github.com/cline/mcp-marketplace) ([platforms/clients/README.md](../platforms/clients/README.md))",
+    "submissionLink": "[cline/mcp-marketplace#4605](https://github.com/cline/mcp-marketplace/issues/4605) ([platforms/clients/README.md](../platforms/clients/README.md))",
     "artifacts": ["platforms/clients/configs/cline-mcp-settings.json", "platforms/clients/README.md"],
-    "limitationsAndBlockers": "Awaiting optional owner PR to `cline/mcp-marketplace`; self-serve JSON config works immediately"
+    "limitationsAndBlockers": "Submission issue `#4605` filed against `cline/mcp-marketplace` (`OPEN`, awaiting maintainer review); self-serve JSON config works immediately"
   },
   {
     "id": "zed",
@@ -440,13 +440,13 @@
     "vendor": "Smithery / Glama",
     "category": "Open Registries & Standards",
     "integrationType": "Remote Streamable HTTP Index Listings (`smithery` CLI / Glama Dashboard)",
-    "status": "Prepared / ready for optional submission",
+    "status": "Live on Glama.ai / Smithery self-serve retired",
     "services": ["pages", "mcp"],
     "capabilitiesSummary": "Indexed discovery & inspectable remote server pages pointing at `https://agents.rapadura.net/mcp/pages` & `/mcp`",
     "authAndOnboarding": "Passthrough OAuth 2.1 DCR handled directly by `https://agents.rapadura.net`",
-    "installLinkOrCommand": "`smithery mcp publish https://agents.rapadura.net/mcp -n net.rapadura/mcp`",
-    "submissionLink": "[smithery.ai](https://smithery.ai) & [glama.ai](https://glama.ai) ([platforms/clients/README.md](../platforms/clients/README.md))",
+    "installLinkOrCommand": "`https://glama.ai/mcp/connectors/net.rapadura/mcp` & `/pages` ([platforms/clients/README.md](../platforms/clients/README.md))",
+    "submissionLink": "[glama.ai (`net.rapadura/mcp`)](https://glama.ai/mcp/connectors/net.rapadura/mcp), [glama.ai (`net.rapadura/pages`)](https://glama.ai/mcp/connectors/net.rapadura/pages) & [smithery.ai/future](https://www.smithery.ai/future)",
     "artifacts": ["platforms/clients/README.md", "platforms/mcp-registry/server.mcp.json"],
-    "limitationsAndBlockers": "Optional third-party aggregators; awaiting owner approval before publishing external listings"
+    "limitationsAndBlockers": "Glama auto-indexed both servers live (`net.rapadura/mcp`, `net.rapadura/pages`); Smithery shut down its MCP proxy, accounts, API keys, and CLI on `2026-10-31` and now operates as a curated non-proxied directory powered by Arcade"
   }
 ]

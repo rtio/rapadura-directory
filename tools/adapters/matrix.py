@@ -27,7 +27,7 @@ def generate(catalog: Catalog, root: Path) -> dict[Path, bytes]:
         "",
         f"Single-source-of-truth compatibility matrix for **{brand['displayName']}** (`v{brand['version']}`) across **{len(platforms)}** AI agent platforms, registries, and client ecosystems.",
         "",
-        "**Nothing outside already-submitted Claude / ChatGPT drafts is submitted automatically.** Every prepared package and catalog entry awaits explicit owner review and submission approval.",
+        "**External directory submissions are owner-driven.** Entries marked `Prepared` await explicit owner review and submission approval; submitted and live listings link directly to their portals or tracking issues.",
         "",
         "## Rapadura MCP services exposed",
         "",

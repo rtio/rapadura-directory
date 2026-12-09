@@ -1,6 +1,6 @@
 # Cursor Marketplace Submission
 
-Status: **Prepared / ready for publication** (awaiting owner approval — not submitted yet).
+Status: **Submitted / In review with Cursor** (publisher application submitted `2026-12-09` for `Rapadura Network` / handle `rapadura` via `https://cursor.com/marketplace/publish`).
 
 ## What is ready in this repository
 
@@ -29,7 +29,7 @@ Verify Cursor loads the `rapadura` MCP server, prompts OAuth consent against `ht
 2. Sign in to the Rapadura-owned Cursor account and open `https://www.cursor.com/marketplace/publish`.
 3. Provide the repository URL `https://github.com/rtio/rapadura-directory` (plugin path `platforms/cursor/rapadura`, manifest `platforms/cursor/rapadura/.cursor-plugin/plugin.json`).
 4. Complete the data-handling and security review questionnaire matching `https://rapadura.net/privacy`, `https://rapadura.net/terms`, and support contact `r@rapadura.net`.
-5. Record dated submission/review evidence here once submitted.
+5. Submission recorded: `2026-12-09` — publisher application (`Rapadura Network` / `rapadura`, contact `r@rapadura.net`, repo `https://github.com/rtio/rapadura-directory`) submitted on `https://cursor.com/marketplace/publish` (`Thanks for applying`, awaiting review from `marketplace-publishing@cursor.com`).
 
 ## References
 
