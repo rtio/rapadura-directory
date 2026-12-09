@@ -207,7 +207,7 @@
     "installLinkOrCommand": "Sideload zip via Microsoft 365 Agents Toolkit / Teams Admin Center ([platforms/m365-copilot/submission.md](../platforms/m365-copilot/submission.md))",
     "submissionLink": "[partner.microsoft.com](https://partner.microsoft.com) (Copilot Store)",
     "artifacts": ["platforms/m365-copilot/manifest.json", "platforms/m365-copilot/declarativeAgent.json", "platforms/m365-copilot/ai-plugin.json", "platforms/m365-copilot/color.png", "platforms/m365-copilot/outline.png"],
-    "limitationsAndBlockers": "Requires Microsoft 365 Developer/Partner Center account, Entra/Teams OAuth vault registration ID, and tenant sideloading or Partner Center review"
+    "limitationsAndBlockers": "Requires a company/commercial Microsoft Partner Center account and Microsoft 365 Developer tenant, Entra/Teams `OAuthPluginVault` registration ID, and tenant sideloading or Partner Center review"
   },
   {
     "id": "meta-muse",

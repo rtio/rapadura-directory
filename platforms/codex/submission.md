@@ -1,7 +1,7 @@
 # OpenAI Codex Submission & Distribution
 
 Status:
-- **Local / Git marketplace (`rapadura@rapadura`):** Ready immediately once merged to `main`.
+- **Local / Git marketplace (`rapadura@rapadura`):** Live on `main` (`codex plugin marketplace add rtio/rapadura-directory`).
 - **Universal OpenAI Plugins directory (`/mcp/pages`):** Shared with ChatGPT; `v0.1.5` submitted on `2026-12-08` (`plugin_asdk_app_6b185cc46e0c8191840d8c939c2089cd`, **`0.1.5 · In review`**; see [`../../chatgpt/README.md`](../../chatgpt/README.md)).
 
 ## What is ready in this repository
