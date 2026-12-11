@@ -756,6 +756,26 @@ class _PreparedDocumentBase:
     base_is_opaque: bool
 
 
+def _validate_http_authority(
+    parsed_parts: SplitResult,
+    base_href: str,
+    doc_url: str,
+) -> tuple[str, bool, AuditIssue | None]:
+    try:
+        _ = parsed_parts.port
+        host = (parsed_parts.hostname or "").lower()
+    except ValueError as exc:
+        return doc_url, False, AuditIssue(code="malformed_url", message=f"Malformed <base href> {base_href!r}: {exc}")
+    if not host or any(ch.isspace() for ch in host):
+        return doc_url, False, AuditIssue(code="malformed_url", message=f"Malformed <base href> {base_href!r}: invalid host")
+    if host in LOCALHOST_HOSTS:
+        return doc_url, True, AuditIssue(
+            code="localhost_reference",
+            message=f"<base href> points to local host ({base_href!r}), which will fail in production",
+        )
+    return doc_url, True, None
+
+
 def _resolve_document_base(
     base_href: str | None,
     html_rel: str,
@@ -786,23 +806,16 @@ def _resolve_document_base(
         # Same-scheme relative reference against the HTTPS site origin (RFC 3986 / WHATWG URL).
         stripped_scheme_prefix = True
     elif scheme_lower == "http" and not parts.netloc:
-        if trimmed.lower().startswith("http://") or not parts.path.lstrip("/"):
+        stripped_path = parts.path.lstrip("/")
+        if trimmed.lower().startswith("http://") or not stripped_path:
             return doc_url, False, AuditIssue(code="malformed_url", message=f"Malformed <base href> {base_href!r}: missing host")
-        host = parts.path.lstrip("/").split("/", 1)[0].split(":", 1)[0].lower()
-        if host in LOCALHOST_HOSTS:
-            return doc_url, True, AuditIssue(
-                code="localhost_reference",
-                message=f"<base href> points to local host ({base_href!r}), which will fail in production",
-            )
-        return doc_url, True, None
+        try:
+            rebuilt_parts = urlsplit("http://" + stripped_path)
+        except ValueError as exc:
+            return doc_url, False, AuditIssue(code="malformed_url", message=f"Malformed <base href> {base_href!r}: {exc}")
+        return _validate_http_authority(rebuilt_parts, base_href, doc_url)
     elif scheme_lower in ("http", "https"):
-        host = (parts.hostname or "").lower()
-        if host in LOCALHOST_HOSTS:
-            return doc_url, True, AuditIssue(
-                code="localhost_reference",
-                message=f"<base href> points to local host ({base_href!r}), which will fail in production",
-            )
-        return doc_url, True, None
+        return _validate_http_authority(parts, base_href, doc_url)
     elif parts.scheme:
         if parts.netloc:
             host = (parts.hostname or "").lower()
@@ -815,13 +828,7 @@ def _resolve_document_base(
         return trimmed, False, None
 
     if parts.netloc:
-        host = (parts.hostname or "").lower()
-        if host in LOCALHOST_HOSTS:
-            return doc_url, True, AuditIssue(
-                code="localhost_reference",
-                message=f"<base href> points to local host ({base_href!r}), which will fail in production",
-            )
-        return doc_url, True, None
+        return _validate_http_authority(parts, base_href, doc_url)
 
     path_only = _normalize_encoded_dot_segments(parts.path)
     if path_only:
@@ -854,7 +861,10 @@ def _resolve_document_base(
                     depth += 1
 
     if stripped_scheme_prefix or path_only != parts.path:
-        join_target = urlunsplit(("", "", path_only, parts.query, parts.fragment))
+        safe_join_path = path_only
+        if safe_join_path and not safe_join_path.startswith("/") and ":" in safe_join_path.split("/", 1)[0]:
+            safe_join_path = "./" + safe_join_path
+        join_target = urlunsplit(("", "", safe_join_path, parts.query, parts.fragment))
     else:
         join_target = trimmed
     try:
@@ -1093,7 +1103,7 @@ def _estimate_inline_mcp_request_bytes(site_dir: Path, rel_files: list[str]) -> 
     inline_files: list[dict[str, str]] = []
     for rel_file in rel_files:
         try:
-            content = (site_dir / rel_file).read_text(encoding="utf-8")
+            content = (site_dir / rel_file).read_bytes().decode("utf-8")
         except (OSError, UnicodeDecodeError):
             return None
         inline_files.append({"path": rel_file, "content": content})
@@ -1490,16 +1500,6 @@ def audit_site(
                 errors.append(issue)
 
     inline_limit_bytes = inline_threshold_kb * 1024
-    encoded_inline_bytes: int | None = None
-    if (
-        site_dir_is_utf8
-        and all_valid_utf8_names
-        and total_bytes <= inline_limit_bytes
-        and file_count <= 50
-        and binary_count == 0
-    ):
-        encoded_inline_bytes = _estimate_inline_mcp_request_bytes(site_dir, sorted(exact_files))
-
     if not site_dir_is_utf8:
         transport: dict[str, object] = {
             "mode": "unavailable",
@@ -1508,50 +1508,59 @@ def audit_site(
                 "rename the directory to valid UTF-8 before publishing"
             ),
         }
-    elif (
-        total_bytes > inline_limit_bytes
-        or file_count > 50
-        or binary_count > 0
-        or not all_valid_utf8_names
-        or encoded_inline_bytes is None
-        or encoded_inline_bytes > inline_limit_bytes
-    ):
-        reasons: list[str] = []
-        if total_bytes > inline_limit_bytes:
-            reasons.append(f"total size {total_bytes / 1024:.1f} KiB > {inline_threshold_kb} KiB")
-        elif encoded_inline_bytes is not None and encoded_inline_bytes > inline_limit_bytes:
-            reasons.append(f"encoded MCP payload {encoded_inline_bytes / 1024:.1f} KiB > {inline_threshold_kb} KiB")
-        elif encoded_inline_bytes is None and all_valid_utf8_names:
-            reasons.append("could not encode files as inline UTF-8 JSON payload")
-        if not all_valid_utf8_names:
-            reasons.append("non-UTF-8 filename(s) present")
-        if file_count > 50:
-            reasons.append(f"{file_count} files > 50")
-        if binary_count > 0:
-            reasons.append(f"{binary_count} binary or non-UTF-8 asset(s)")
-        publish_cmd = f"rapadura publish {shlex.quote(site_dir_raw)} --site <slug> --json"
+    elif errors:
         transport = {
-            "mode": "cli_or_stdio",
-            "reason": "; ".join(reasons),
-            "command": publish_cmd,
+            "mode": "unavailable",
+            "reason": f"Resolve {len(errors)} blocking preflight error(s) before publishing",
         }
-        warnings.append(
-            AuditIssue(
-                code="prefer_cli_or_stdio_transport",
-                message=(
-                    f"Prefer CLI (`{publish_cmd}`) or local `rapadura mcp` stdio "
-                    f"with `path` over inline hosted `/mcp` `files` ({transport['reason']})"
-                ),
-            )
-        )
     else:
-        transport = {
-            "mode": "hosted_inline_ok",
-            "reason": (
-                f"{file_count} text files totaling {total_bytes} bytes "
-                f"({encoded_inline_bytes} bytes JSON-RPC inline) fit cleanly within {inline_threshold_kb} KiB"
-            ),
-        }
+        encoded_inline_bytes: int | None = None
+        if all_valid_utf8_names and total_bytes <= inline_limit_bytes and file_count <= 50 and binary_count == 0:
+            encoded_inline_bytes = _estimate_inline_mcp_request_bytes(site_dir, sorted(exact_files))
+        if (
+            total_bytes > inline_limit_bytes
+            or file_count > 50
+            or binary_count > 0
+            or not all_valid_utf8_names
+            or encoded_inline_bytes is None
+            or encoded_inline_bytes > inline_limit_bytes
+        ):
+            reasons: list[str] = []
+            if total_bytes > inline_limit_bytes:
+                reasons.append(f"total size {total_bytes / 1024:.1f} KiB > {inline_threshold_kb} KiB")
+            elif encoded_inline_bytes is not None and encoded_inline_bytes > inline_limit_bytes:
+                reasons.append(f"encoded MCP payload {encoded_inline_bytes / 1024:.1f} KiB > {inline_threshold_kb} KiB")
+            elif encoded_inline_bytes is None and all_valid_utf8_names:
+                reasons.append("could not encode files as inline UTF-8 JSON payload")
+            if not all_valid_utf8_names:
+                reasons.append("non-UTF-8 filename(s) present")
+            if file_count > 50:
+                reasons.append(f"{file_count} files > 50")
+            if binary_count > 0:
+                reasons.append(f"{binary_count} binary or non-UTF-8 asset(s)")
+            publish_cmd = f"rapadura publish {shlex.quote(site_dir_raw)} --site <slug> --json"
+            transport = {
+                "mode": "cli_or_stdio",
+                "reason": "; ".join(reasons),
+                "command": publish_cmd,
+            }
+            warnings.append(
+                AuditIssue(
+                    code="prefer_cli_or_stdio_transport",
+                    message=(
+                        f"Prefer CLI (`{publish_cmd}`) or local `rapadura mcp` stdio "
+                        f"with `path` over inline hosted `/mcp` `files` ({transport['reason']})"
+                    ),
+                )
+            )
+        else:
+            transport = {
+                "mode": "hosted_inline_ok",
+                "reason": (
+                    f"{file_count} text files totaling {total_bytes} bytes "
+                    f"({encoded_inline_bytes} bytes JSON-RPC inline) fit cleanly within {inline_threshold_kb} KiB"
+                ),
+            }
 
     return {
         "ok": len(errors) == 0,

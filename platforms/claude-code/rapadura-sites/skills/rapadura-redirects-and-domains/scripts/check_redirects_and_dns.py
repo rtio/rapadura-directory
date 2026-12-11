@@ -29,7 +29,7 @@ DIG_TXT_ANSWER_RE = re.compile(r"^\S+\s+\d+\s+(?:IN\s+)?TXT\s+(.+)$", re.IGNOREC
 NSLOOKUP_ERROR_LINE_RE = re.compile(
     r"^\s*(?:"
     r"\*{2,3}\s+.*?(?:can't find .*?:\s*(?:SERVFAIL|REFUSED|FORMERR|NOTIMP|SERVER FAILED|QUERY REFUSED)|timed[\s-]out)"
-    r"|;;\s*(?:connection timed out|no servers could be reached|timed out|got\s+(?:SERVFAIL|REFUSED|FORMERR|NOTIMP)\s+reply\b)"
+    r"|;;\s*(?:connection timed out|no servers could be reached|timed out|got\s+(?:SERVFAIL|REFUSED|FORMERR|NOTIMP)\s+reply\b|communications error\b.*timed out\b)"
     r"|DNS request timed out\b"
     r"|timed out\b"
     r"|no servers could be reached\b"

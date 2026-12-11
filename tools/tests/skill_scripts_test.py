@@ -154,7 +154,8 @@ class PreflightScriptTests(unittest.TestCase):
 
     def test_missing_index_and_binary_transport_recommendation(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            site = Path(tmp)
+            site = Path(tmp) / "missing_idx"
+            site.mkdir()
             (site / "logo.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 64)
             (site / "about.html").write_text("<p>hi</p>", encoding="utf-8")
 
@@ -162,7 +163,15 @@ class PreflightScriptTests(unittest.TestCase):
             self.assertFalse(report["ok"])
             codes = {err["code"] for err in report["errors"]}
             self.assertIn("missing_root_index", codes)
-            self.assertEqual(report["transport_recommendation"]["mode"], "cli_or_stdio")
+            self.assertEqual(report["transport_recommendation"]["mode"], "unavailable")
+
+            ok_site = Path(tmp) / "binary_ok"
+            ok_site.mkdir()
+            (ok_site / "index.html").write_text('<!doctype html><img src="logo.png">', encoding="utf-8")
+            (ok_site / "logo.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 64)
+            ok_report = preflight.audit_site(ok_site)
+            self.assertTrue(ok_report["ok"], ok_report)
+            self.assertEqual(ok_report["transport_recommendation"]["mode"], "cli_or_stdio")
 
     def test_spa_fallback_allows_routes_but_flags_missing_assets(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -247,11 +256,18 @@ class PreflightScriptTests(unittest.TestCase):
             self.assertNotIn(("ext/index.html", "broken_local_reference"), err_codes_by_path)
             self.assertIn(("ext/index.html", "localhost_reference"), err_codes_by_path)
 
-            # Quoted path with spaces and binary detection on .zip.
-            self.assertEqual(report["transport_recommendation"]["mode"], "cli_or_stdio")
-            expected_quoted = shlex.quote(str(site))
-            self.assertIn(expected_quoted, report["transport_recommendation"]["command"])
-            pref_warns = [w for w in report["warnings"] if w["code"] == "prefer_cli_or_stdio_transport"]
+            # Errored site reports unavailable transport; clean spaced site with .zip quotes path & recommends cli_or_stdio.
+            self.assertEqual(report["transport_recommendation"]["mode"], "unavailable")
+            clean_spaced = root / "My Clean Site"
+            clean_spaced.mkdir()
+            (clean_spaced / "index.html").write_text("<h1>OK</h1>", encoding="utf-8")
+            (clean_spaced / "archive.zip").write_bytes(b"PK\x03\x04\x00\xff\xfe")
+            clean_rep = preflight.audit_site(clean_spaced)
+            self.assertTrue(clean_rep["ok"])
+            self.assertEqual(clean_rep["transport_recommendation"]["mode"], "cli_or_stdio")
+            expected_quoted = shlex.quote(str(clean_spaced))
+            self.assertIn(expected_quoted, clean_rep["transport_recommendation"]["command"])
+            pref_warns = [w for w in clean_rep["warnings"] if w["code"] == "prefer_cli_or_stdio_transport"]
             self.assertEqual(len(pref_warns), 1)
             self.assertIn(expected_quoted, pref_warns[0]["message"])
 
@@ -778,6 +794,76 @@ class PreflightScriptTests(unittest.TestCase):
             json.dumps(bad_root_rep)
             preflight._format_human(bad_root_rep).encode("utf-8")
 
+    def test_preflight_round7_http_authority_colon_base_crlf_inline_and_blocker_skip(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            # 1. Invalid shorthand HTTP authority ("http:example.test:bad/") reports malformed_url and checks relative refs.
+            bad_auth = root / "bad_auth"
+            bad_auth.mkdir()
+            (bad_auth / "index.html").write_text(
+                '<!doctype html><base href="http:example.test:bad/"><script src="app.js"></script>',
+                encoding="utf-8",
+            )
+            bad_auth_rep = preflight.audit_site(bad_auth)
+            self.assertFalse(bad_auth_rep["ok"])
+            self.assertEqual({e["code"] for e in bad_auth_rep["errors"]}, {"malformed_url", "broken_local_reference"})
+
+            # Valid shorthand external authority skips relative scripts; user@localhost and [::1] flag localhost_reference.
+            ext_auth = root / "ext_auth"
+            ext_auth.mkdir()
+            (ext_auth / "index.html").write_text(
+                '<!doctype html><base href="http:example.test/"><script src="app.js"></script>',
+                encoding="utf-8",
+            )
+            self.assertTrue(preflight.audit_site(ext_auth)["ok"])
+
+            for local_base in ("http:user@localhost/assets/", "http:[::1]/assets/"):
+                (ext_auth / "index.html").write_text(
+                    f'<!doctype html><base href="{local_base}"><script src="app.js"></script>',
+                    encoding="utf-8",
+                )
+                local_rep = preflight.audit_site(ext_auth)
+                self.assertFalse(local_rep["ok"], local_base)
+                self.assertIn("localhost_reference", {e["code"] for e in local_rep["errors"]})
+
+            # 2. Same-scheme relative base containing colons ("https:assets:2026/") resolves locally.
+            colon_dir = root / "colon_site" / "assets:2026"
+            colon_dir.mkdir(parents=True)
+            (colon_dir / "app.js").write_text("console.log(1);", encoding="utf-8")
+            (root / "colon_site" / "index.html").write_text(
+                '<!doctype html><base href="https:assets:2026/"><script src="app.js"></script>',
+                encoding="utf-8",
+            )
+            self.assertTrue(preflight.audit_site(root / "colon_site")["ok"])
+
+            # 3. CRLF newlines are preserved in inline JSON-RPC payload estimation (unlike LF-only).
+            crlf_site = root / "crlf_site"
+            crlf_site.mkdir()
+            (crlf_site / "index.html").write_text("<h1>OK</h1>", encoding="utf-8")
+            (crlf_site / "crlf.txt").write_bytes(b"\r\n" * 153600)
+            crlf_rep = preflight.audit_site(crlf_site)
+            self.assertTrue(crlf_rep["ok"])
+            self.assertEqual(crlf_rep["transport_recommendation"]["mode"], "cli_or_stdio")
+            self.assertIn("encoded MCP payload", crlf_rep["transport_recommendation"]["reason"])
+
+            (crlf_site / "crlf.txt").write_bytes(b"\n" * 153600)
+            lf_rep = preflight.audit_site(crlf_site)
+            self.assertTrue(lf_rep["ok"])
+            self.assertEqual(lf_rep["transport_recommendation"]["mode"], "hosted_inline_ok")
+
+            # 4. Blocking errors skip _estimate_inline_mcp_request_bytes and return unavailable transport.
+            blocked_site = root / "blocked_site"
+            blocked_site.mkdir()
+            (blocked_site / "index.html").write_bytes(b"x")
+            with mock.patch.object(preflight, "_estimate_inline_mcp_request_bytes", wraps=preflight._estimate_inline_mcp_request_bytes) as est_spy:
+                blk_rep = preflight.audit_site(blocked_site, max_file_mb=0)
+            self.assertFalse(blk_rep["ok"])
+            self.assertEqual([e["code"] for e in blk_rep["errors"]], ["file_too_large"])
+            self.assertEqual(blk_rep["summary"]["file_count"], 1)
+            self.assertEqual(blk_rep["transport_recommendation"]["mode"], "unavailable")
+            est_spy.assert_not_called()
+
 
 class RedirectsAndLiveTests(unittest.TestCase):
     def test_redirects_validation_and_live_probing(self) -> None:
@@ -1105,6 +1191,7 @@ class RedirectsAndLiveTests(unittest.TestCase):
             (0, "** server can't find _rapadura-verify.example.com: REFUSED\n", ""),
             (0, "** server can't find _rapadura-verify.example.com: SERVFAIL\n", ""),
             (0, ";; connection timed out; no servers could be reached\n", ""),
+            (0, "", ";; communications error to 127.0.0.1#53: timed out\n"),
             (0, "", ";; communications error to 127.0.0.1#53: timed out\n;; no servers could be reached\n"),
             (1, "", ";; communications error to 127.0.0.1#53: timed out\n"),
         ):
@@ -1432,9 +1519,10 @@ class RedirectsAndLiveTests(unittest.TestCase):
             clip_entries = [a for a in rep["assets"] if a["path"] == "/clip.mp4"]
             self.assertEqual(len(clip_entries), 1)
             self.assertTrue(clip_entries[0]["ok"])
-            # Streaming read only ran for HTML '/' (chunk + EOF); zero full-body reads on /clip.mp4 fallback GET.
-            self.assertTrue(all(call_args == (verify_live.ROUTE_STREAM_CHUNK_BYTES,) for call_args in read_calls))
-            self.assertEqual(len(read_calls), 2)
+            # Delimited streaming read ran for HTML '/' within Content-Length; zero full-body reads on /clip.mp4 fallback GET.
+            self.assertEqual(len(read_calls), 1)
+            self.assertEqual(read_calls[0], (len(media_routes["/"][2]),))
+            self.assertLessEqual(read_calls[0][0], verify_live.ROUTE_STREAM_CHUNK_BYTES)
         finally:
             srv.shutdown()
             srv.server_close()
@@ -1822,6 +1910,145 @@ class RedirectsAndLiveTests(unittest.TestCase):
             verify_live._parse_srcset("bad.png ((x), /missing.png 2x"),
             ["/missing.png"],
         )
+
+    def test_verify_live_round7_delimited_dup_cl_identity_te_and_check_based_ranking(self) -> None:
+        # 1. Validated duplicate Content-Length delimits read immediately even when server withholds EOF;
+        #    Transfer-Encoding: identity still enforces Content-Length; unsupported TE fails incomplete_response.
+        hold_open = threading.Event()
+        responses = {
+            "/": b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 13\r\n\r\n<h1>Home</h1>",
+            "/dup-hold": b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 5, 5\r\n\r\nhello",
+            "/id-trunc": b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: identity\r\nContent-Length: 2\r\n\r\nh",
+            "/id-ok": b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: identity\r\nContent-Length: 2\r\n\r\nhi",
+            "/gzip-te": b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: gzip\r\nContent-Length: 2\r\n\r\nhi",
+        }
+        raw_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        raw_sock.bind(("127.0.0.1", 0))
+        raw_sock.listen(16)
+        raw_port = raw_sock.getsockname()[1]
+        stop_evt = threading.Event()
+
+        def _handle_conn(conn: socket.socket) -> None:
+            with conn:
+                req_buf = b""
+                while b"\r\n\r\n" not in req_buf:
+                    data = conn.recv(4096)
+                    if not data:
+                        break
+                    req_buf += data
+                first_line = req_buf.split(b"\r\n", 1)[0].decode("ascii", errors="replace")
+                parts = first_line.split()
+                req_path = parts[1] if len(parts) >= 2 else "/"
+                conn.sendall(responses.get(req_path, b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n"))
+                if req_path == "/dup-hold":
+                    hold_open.wait(timeout=5.0)
+
+        def _serve_raw() -> None:
+            while not stop_evt.is_set():
+                try:
+                    raw_sock.settimeout(0.1)
+                    conn, _ = raw_sock.accept()
+                except socket.timeout:
+                    continue
+                except OSError:
+                    break
+                threading.Thread(target=_handle_conn, args=(conn,), daemon=True).start()
+
+        srv_thread = threading.Thread(target=_serve_raw, daemon=True)
+        srv_thread.start()
+        try:
+            raw_base = f"http://127.0.0.1:{raw_port}"
+            t0 = time.monotonic()
+            dup_hold_rep = verify_live.inspect_site_url(raw_base, ["/dup-hold", "/id-ok"], timeout=2.0)
+            elapsed = time.monotonic() - t0
+            self.assertLess(elapsed, 1.5)
+            self.assertTrue(dup_hold_rep["ok"], dup_hold_rep)
+            self.assertEqual({r["route"]: r["bytes"] for r in dup_hold_rep["routes"]}, {"/": 13, "/dup-hold": 5, "/id-ok": 2})
+
+            id_trunc_rep = verify_live.inspect_site_url(raw_base, ["/id-trunc"], timeout=2.0)
+            self.assertTrue(id_trunc_rep["reachable"])
+            self.assertEqual([e["code"] for e in id_trunc_rep["errors"]], ["incomplete_response"])
+            self.assertEqual(id_trunc_rep["routes"][1]["status"], 200)
+
+            gzip_te_rep = verify_live.inspect_site_url(raw_base, ["/gzip-te"], timeout=2.0)
+            self.assertTrue(gzip_te_rep["reachable"])
+            self.assertEqual([e["code"] for e in gzip_te_rep["errors"]], ["incomplete_response"])
+            self.assertEqual(gzip_te_rep["routes"][1]["status"], 200)
+        finally:
+            hold_open.set()
+            stop_evt.set()
+            srv_thread.join(timeout=2)
+            raw_sock.close()
+
+        # 2. compare_sites ranks versions by failed route/asset checks rather than duplicate diagnostic count.
+        live_dup_diags = {
+            "url": "https://live.example",
+            "coverage_complete": True,
+            "routes": [
+                {"route": "/", "ok": False, "status": 404},
+                {"route": "/about", "ok": False, "status": 404},
+            ],
+            "assets": [],
+            "errors": [
+                {"code": "route_http_error", "route": "/"},
+                {"code": "incomplete_response", "route": "/"},
+                {"code": "route_http_error", "route": "/about"},
+                {"code": "incomplete_response", "route": "/about"},
+            ],
+        }
+        cand_extra_broken_asset = {
+            "url": "https://cand.example",
+            "coverage_complete": True,
+            "routes": [
+                {"route": "/", "ok": False, "status": 404},
+                {"route": "/about", "ok": False, "status": 404},
+            ],
+            "assets": [{"path": "/app.js", "ok": False}],
+            "errors": [
+                {"code": "route_http_error", "route": "/"},
+                {"code": "route_http_error", "route": "/about"},
+                {"code": "asset_check_failed", "asset": "/app.js"},
+            ],
+        }
+        self.assertEqual(verify_live.compare_sites(live_dup_diags, cand_extra_broken_asset)["verdict"], "live_healthier")
+
+        cand_equal_failures = {
+            "url": "https://cand.example",
+            "coverage_complete": True,
+            "routes": [
+                {"route": "/", "ok": False, "status": 404},
+                {"route": "/about", "ok": False, "status": 404},
+            ],
+            "assets": [],
+            "errors": [
+                {"code": "route_http_error", "route": "/"},
+                {"code": "route_http_error", "route": "/about"},
+            ],
+        }
+        self.assertEqual(verify_live.compare_sites(live_dup_diags, cand_equal_failures)["verdict"], "both_degraded")
+
+        live_two_broken_assets = {
+            "url": "https://live.example",
+            "coverage_complete": True,
+            "routes": [{"route": "/", "ok": False, "status": 404}],
+            "assets": [{"path": "/a.js", "ok": False}, {"path": "/b.js", "ok": False}],
+            "errors": [
+                {"code": "route_http_error", "route": "/"},
+                {"code": "asset_check_failed", "asset": "/a.js"},
+                {"code": "asset_check_failed", "asset": "/b.js"},
+            ],
+        }
+        cand_one_broken_asset = {
+            "url": "https://cand.example",
+            "coverage_complete": True,
+            "routes": [{"route": "/", "ok": False, "status": 404}],
+            "assets": [{"path": "/a.js", "ok": True}, {"path": "/b.js", "ok": False}],
+            "errors": [
+                {"code": "route_http_error", "route": "/"},
+                {"code": "asset_check_failed", "asset": "/b.js"},
+            ],
+        }
+        self.assertEqual(verify_live.compare_sites(live_two_broken_assets, cand_one_broken_asset)["verdict"], "candidate_healthier")
 
 
 if __name__ == "__main__":

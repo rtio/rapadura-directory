@@ -352,15 +352,29 @@ def _read_response_stream(
     html_bytes = 0
     html_truncated = False
 
-    # Inspect declared Content-Length before reading, since HTTPResponse.read(amt) decrements length.
+    # Inspect Transfer-Encoding and declared Content-Length before reading, since HTTPResponse.read(amt) decrements length.
     expected_length: int | None = None
     is_bodyless = (100 <= status < 200) or status in (204, 304)
     http_resp = fp if isinstance(fp, http.client.HTTPResponse) else getattr(fp, "fp", None)
     if not isinstance(http_resp, http.client.HTTPResponse):
         http_resp = None
-    is_chunked = (http_resp is not None and bool(getattr(http_resp, "chunked", False))) or (
-        headers is not None and "transfer-encoding" in headers
-    )
+
+    raw_te_headers: list[str] = []
+    if http_resp is not None and getattr(http_resp, "headers", None) is not None:
+        raw_te_headers = [str(v) for v in (http_resp.headers.get_all("transfer-encoding") or [])]
+    elif headers is not None and "transfer-encoding" in headers:
+        raw_te_headers = [headers["transfer-encoding"]]
+    te_tokens = [tok.strip().lower() for hdr in raw_te_headers for tok in hdr.split(",") if tok.strip()]
+
+    if http_resp is not None:
+        is_chunked = bool(getattr(http_resp, "chunked", False))
+        if not is_bodyless and te_tokens and not is_chunked and te_tokens != ["identity"]:
+            raise http.client.HTTPException(f"Unsupported Transfer-Encoding header: {raw_te_headers!r}")
+    else:
+        is_chunked = te_tokens == ["chunked"]
+        if not is_bodyless and te_tokens and te_tokens not in (["chunked"], ["identity"]):
+            raise http.client.HTTPException(f"Unsupported Transfer-Encoding header: {raw_te_headers!r}")
+
     if not is_bodyless and not is_chunked:
         raw_cl_headers: list[str] = []
         if http_resp is not None and getattr(http_resp, "headers", None) is not None:
@@ -391,7 +405,14 @@ def _read_response_stream(
     html_buffer_exceeded = False
 
     while True:
-        chunk = fp.read(ROUTE_STREAM_CHUNK_BYTES)
+        if expected_length is not None:
+            remaining_body = expected_length - total_bytes
+            if remaining_body <= 0:
+                break
+            read_size = min(ROUTE_STREAM_CHUNK_BYTES, remaining_body)
+        else:
+            read_size = ROUTE_STREAM_CHUNK_BYTES
+        chunk = fp.read(read_size)
         if not chunk:
             break
         digest.update(chunk)
@@ -1074,6 +1095,12 @@ def compare_sites(live: dict[str, object], candidate: dict[str, object]) -> dict
     cand_err_count = len(candidate["errors"])  # type: ignore[arg-type]
     live_route_errs = sum(1 for r in live_routes.values() if not r.get("ok") and not r.get("unverified_origin"))
     cand_route_errs = sum(1 for r in cand_routes.values() if not r.get("ok") and not r.get("unverified_origin"))
+    live_asset_errs = sum(1 for a in live["assets"] if not a.get("ok") and not a.get("unverified_origin"))  # type: ignore[index]
+    cand_asset_errs = sum(1 for a in candidate["assets"] if not a.get("ok") and not a.get("unverified_origin"))  # type: ignore[index]
+    live_parse_errs = sum(1 for e in live["errors"] if e.get("code") == "malformed_asset_url")  # type: ignore[index]
+    cand_parse_errs = sum(1 for e in candidate["errors"] if e.get("code") == "malformed_asset_url")  # type: ignore[index]
+    live_non_route_errs = live_asset_errs + live_parse_errs
+    cand_non_route_errs = cand_asset_errs + cand_parse_errs
     live_cov = bool(live.get("coverage_complete", True))
     cand_cov = bool(candidate.get("coverage_complete", True))
     coverage_complete = live_cov and cand_cov
@@ -1088,10 +1115,12 @@ def compare_sites(live: dict[str, object], candidate: dict[str, object]) -> dict
         verdict = "live_healthier" if live_cov else "incomplete_coverage"
     else:
         cand_better = cand_cov and not candidate_route_regressions and (
-            cand_route_errs < live_route_errs or (cand_route_errs == live_route_errs and cand_err_count < live_err_count)
+            cand_route_errs < live_route_errs
+            or (cand_route_errs == live_route_errs and cand_non_route_errs < live_non_route_errs)
         )
         live_better = live_cov and not live_route_regressions and (
-            live_route_errs < cand_route_errs or (live_route_errs == cand_route_errs and live_err_count < cand_err_count)
+            live_route_errs < cand_route_errs
+            or (live_route_errs == cand_route_errs and live_non_route_errs < cand_non_route_errs)
         )
         if cand_better and not live_better:
             verdict = "candidate_healthier"
