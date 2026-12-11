@@ -1076,6 +1076,7 @@ class PreflightScriptTests(unittest.TestCase):
                 f"https://café.xn--9c%F0%9C%B3%96{'a' * 122}.example/assets/",
                 "https://café.xn--9c%F0%9C%B3%96a.example/assets/",
                 "https://café.xn--9c%F0%9C%B3%96.example/assets/",
+                "https://café.xn--9c\U0003ff00a.example/assets/",
                 "https://café.xn---9ca.example/assets/",
             ):
                 (tab_auth / "index.html").write_text(
@@ -1106,6 +1107,8 @@ class PreflightScriptTests(unittest.TestCase):
                 "https://１２７。１/",
                 "https://127.\u00b2/",
                 "https://loc\u3164alhost/",
+                "https://\U0001ccf1\U0001ccf2\U0001ccf7.1/",
+                "https://localho\ua7f1t/",
             ):
                 (tab_auth / "index.html").write_text(
                     f'<!doctype html><base href="{local_dec_base}"><script src="app.js"></script>',
@@ -1161,6 +1164,8 @@ class PreflightScriptTests(unittest.TestCase):
                 f"https://café.xn--9c%F0%9C%B3%96{'a' * 122}9.example/",
                 "https://café.xn--9c%F0%9C%B3%96_.example/",
                 "https://café.xn--9c%F0%9C%B3%96_a.example/",
+                "https://café.xn--9c_%F0%9C%B3%96.example/",
+                "https://café.xn--9c\U0003ff00_.example/",
             ):
                 (tab_auth / "index.html").write_text(
                     f'<!doctype html><base href="{bad_host_base}"><script src="app.js"></script>',

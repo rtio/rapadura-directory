@@ -853,6 +853,24 @@ def _is_uts46_ignored(cp: int) -> bool:
     )
 
 
+UTS46_ASCII_SINGLETONS: dict[int, str] = {
+    0xA7F1: "s",
+    0xA7F2: "c",
+    0xA7F3: "f",
+    0xA7F4: "q",
+    0x107A5: "q",
+}
+
+
+def _uts46_ascii_fallback(cp: int) -> str | None:
+    """Unicode 14-16 NFKC-to-ASCII mappings missing from older Python unicodedata (e.g. Python 3.9)."""
+    if 0x1CCD6 <= cp <= 0x1CCEF:
+        return chr(ord("a") + (cp - 0x1CCD6))
+    if 0x1CCF0 <= cp <= 0x1CCF9:
+        return chr(ord("0") + (cp - 0x1CCF0))
+    return UTS46_ASCII_SINGLETONS.get(cp)
+
+
 def _normalize_domain_host(decoded_host: str) -> str | None:
     """Normalize browser-equivalent domain chars and reject universally disallowed UTS #46 code points."""
     out: list[str] = []
@@ -868,6 +886,10 @@ def _normalize_domain_host(decoded_host: str) -> str | None:
             continue
         if ch in IDNA_LABEL_DOTS:
             out.append(".")
+            continue
+        ascii_mapped = _uts46_ascii_fallback(cp)
+        if ascii_mapped is not None:
+            out.append(ascii_mapped)
             continue
         if cp >= 0x80:
             cat = unicodedata.category(ch)
@@ -891,7 +913,7 @@ def _is_invalid_decoded_ace_cp(cp: int) -> bool:
         return True
     if cp == 0xFFFD or (0xFDD0 <= cp <= 0xFDEF) or ((cp & 0xFFFF) in (0xFFFE, 0xFFFF)):
         return True
-    if cp in UTS46_DISALLOWED_BIDI_CONTROLS or _is_uts46_ignored(cp):
+    if cp in UTS46_DISALLOWED_BIDI_CONTROLS or _is_uts46_ignored(cp) or _uts46_ascii_fallback(cp) is not None:
         return True
     ch = chr(cp)
     if ch in IDNA_LABEL_DOTS:
