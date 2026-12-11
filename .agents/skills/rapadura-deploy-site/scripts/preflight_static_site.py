@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import posixpath
 import re
+import shlex
 import sys
 from urllib.parse import urlsplit
 
@@ -140,8 +141,27 @@ BINARY_ASSET_EXTENSIONS = {
     ".otf",
     ".mp4",
     ".webm",
+    ".mp3",
+    ".wav",
+    ".ogg",
+    ".m4a",
+    ".mov",
     ".pdf",
     ".wasm",
+    ".zip",
+    ".gz",
+    ".tgz",
+    ".tar",
+    ".bz2",
+    ".xz",
+    ".7z",
+    ".br",
+    ".zst",
+    ".exe",
+    ".dmg",
+    ".pkg",
+    ".bin",
+    ".dat",
 }
 
 LOCALHOST_HOSTS = {
@@ -218,15 +238,23 @@ class _LinkExtractor(HTMLParser):
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
+        self.base_href: str | None = None
+        self.base_line: int | None = None
         self.refs: list[HtmlRef] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         tag_lower = tag.lower()
+        line, _ = self.getpos()
+        attr_map = {k.lower(): v for k, v in attrs if k}
+        if tag_lower == "base":
+            href = (attr_map.get("href") or "").strip()
+            if href and self.base_href is None:
+                self.base_href = href
+                self.base_line = line
+            return
         target_attrs = self.TAG_ATTRS.get(tag_lower)
         if not target_attrs:
             return
-        line, _ = self.getpos()
-        attr_map = {k.lower(): v for k, v in attrs if k}
         if tag_lower == "link":
             rel = (attr_map.get("rel") or "").lower().split()
             if any(r in rel for r in ("preconnect", "dns-prefetch")):
@@ -451,19 +479,36 @@ def _scan_file_secrets(
     ext_lower: str,
     errors: list[AuditIssue],
     warnings: list[AuditIssue],
-) -> None:
-    """Stream text files in bounded chunks so large bundles cannot bypass secret scanning."""
+) -> bool:
+    """Stream text files in bounded chunks so large bundles cannot bypass secret scanning.
+
+    Returns True only when the file was read cleanly as NUL-free valid UTF-8 text.
+    """
     is_known_text = ext_lower in TEXT_SECRET_SCAN_EXTENSIONS or Path(rel_path).name == "_redirects"
     decoder = codecs.getincrementaldecoder("utf-8")(errors="strict")
     line_no = 1
     line_base_char = 0
     tail = ""
+    prev_char = ""
     reported_findings: set[tuple[str, int, int]] = set()
 
-    def _scan_segment(segment: str, lineno: int, seg_base_char: int) -> None:
+    def _scan_segment(
+        segment: str,
+        lineno: int,
+        seg_base_char: int,
+        *,
+        prev_c: str = "",
+        is_complete_line: bool = True,
+    ) -> None:
+        prefix_len = len(prev_c)
+        buf = prev_c + segment
         for secret_kind, regex in SECRET_REGEXES:
-            for match in regex.finditer(segment):
-                key = (secret_kind, lineno, seg_base_char + match.start())
+            for match in regex.finditer(buf):
+                if match.start() < prefix_len:
+                    continue
+                if not is_complete_line and match.end() >= len(buf):
+                    continue
+                key = (secret_kind, lineno, seg_base_char + match.start() - prefix_len)
                 if key in reported_findings:
                     continue
                 reported_findings.add(key)
@@ -490,7 +535,7 @@ def _scan_file_secrets(
                                 message="Contains NUL bytes; skipped text secret scan",
                             )
                         )
-                    return
+                    return False
                 try:
                     decoded = decoder.decode(chunk, final=eof)
                 except UnicodeDecodeError:
@@ -502,30 +547,35 @@ def _scan_file_secrets(
                                 message="Non-UTF-8 content in text asset; skipped secret scan",
                             )
                         )
-                    return
+                    return False
 
                 combined = tail + decoded
-                while "\n" in combined:
-                    line_text, combined = combined.split("\n", 1)
-                    if line_text.endswith("\r"):
-                        line_text = line_text[:-1]
-                    _scan_segment(line_text, line_no, line_base_char)
-                    line_no += 1
-                    line_base_char = 0
+                if "\n" in combined:
+                    parts = combined.split("\n")
+                    for line_text in parts[:-1]:
+                        if line_text.endswith("\r"):
+                            line_text = line_text[:-1]
+                        _scan_segment(line_text, line_no, line_base_char, prev_c=prev_char, is_complete_line=True)
+                        line_no += 1
+                        line_base_char = 0
+                        prev_char = ""
+                    combined = parts[-1]
 
-                if len(combined) > SECRET_SCAN_CHUNK_BYTES:
+                if not eof and len(combined) > SECRET_SCAN_CHUNK_BYTES:
                     keep = min(SECRET_SCAN_OVERLAP_CHARS, len(combined))
                     scan_prefix_end = len(combined) - keep
-                    # Scan up through the overlap boundary and keep only `keep` chars for the next chunk.
-                    _scan_segment(combined, line_no, line_base_char)
+                    # Defer matches ending at the unread chunk edge until the next chunk/EOF provides the real boundary char.
+                    _scan_segment(combined, line_no, line_base_char, prev_c=prev_char, is_complete_line=False)
+                    if scan_prefix_end > 0:
+                        prev_char = combined[scan_prefix_end - 1]
                     combined = combined[scan_prefix_end:]
                     line_base_char += scan_prefix_end
 
                 tail = combined
                 if eof:
                     if tail:
-                        _scan_segment(tail, line_no, line_base_char)
-                    break
+                        _scan_segment(tail, line_no, line_base_char, prev_c=prev_char, is_complete_line=True)
+                    return True
     except OSError as exc:
         warnings.append(
             AuditIssue(
@@ -534,6 +584,71 @@ def _scan_file_secrets(
                 message=f"Could not read file for secret scanning ({exc}); verify separately before upload",
             )
         )
+        return False
+
+
+def _resolve_document_base(base_href: str | None, html_rel: str) -> tuple[str, bool, AuditIssue | None]:
+    """Resolve an HTML document's optional <base href> into a site-relative base directory."""
+    doc_dir = posixpath.dirname(html_rel)
+    if base_href is None:
+        return doc_dir, False, None
+    trimmed = base_href.strip()
+    if not trimmed or "{{" in trimmed or "${" in trimmed:
+        return doc_dir, False, None
+    try:
+        parts = urlsplit(trimmed)
+    except ValueError as exc:
+        return doc_dir, False, AuditIssue(code="malformed_url", message=f"Malformed <base href> {base_href!r}: {exc}")
+
+    if parts.scheme or parts.netloc:
+        host = (parts.hostname or "").lower()
+        if host in LOCALHOST_HOSTS:
+            return doc_dir, True, AuditIssue(
+                code="localhost_reference",
+                message=f"<base href> points to local host ({base_href!r}), which will fail in production",
+            )
+        return doc_dir, True, None
+
+    path_only = parts.path
+    if not path_only:
+        return doc_dir, False, None
+
+    if path_only.startswith("/"):
+        raw_parts = [seg for seg in path_only.split("/") if seg and seg != "."]
+        depth = 0
+        for seg in raw_parts:
+            if seg == "..":
+                depth -= 1
+                if depth < 0:
+                    return doc_dir, False, AuditIssue(
+                        code="path_traversal",
+                        message=f"<base href> {base_href!r} escapes site root with '..'",
+                    )
+            else:
+                depth += 1
+        dir_path = path_only if path_only.endswith("/") else posixpath.dirname(path_only)
+        norm = posixpath.normpath("/" + dir_path.lstrip("/")).lstrip("/")
+        base_dir = "" if norm == "." else norm
+        return base_dir, False, None
+
+    base_parts = [seg for seg in doc_dir.split("/") if seg and seg != "."]
+    rel_parts = [seg for seg in path_only.split("/") if seg and seg != "."]
+    depth = len(base_parts)
+    for seg in rel_parts:
+        if seg == "..":
+            depth -= 1
+            if depth < 0:
+                return doc_dir, False, AuditIssue(
+                    code="path_traversal",
+                    message=f"Relative <base href> {base_href!r} escapes site root with '..'",
+                )
+        else:
+            depth += 1
+    combined = posixpath.join(doc_dir, path_only) if doc_dir else path_only
+    dir_path = combined if path_only.endswith("/") else posixpath.dirname(combined)
+    norm = posixpath.normpath(dir_path) if dir_path else ""
+    base_dir = "" if norm in ("", ".") else norm
+    return base_dir, False, None
 
 
 def _normalize_candidate_paths(
@@ -544,6 +659,9 @@ def _normalize_candidate_paths(
     tag: str,
     exact_files: set[str],
     lower_map: dict[str, str],
+    *,
+    base_dir: str | None = None,
+    base_is_external: bool = False,
 ) -> tuple[str, AuditIssue | None]:
     """Resolve one local HTML reference against exact-case files and Rapadura clean URLs."""
     ref = raw_ref.strip()
@@ -552,7 +670,13 @@ def _normalize_candidate_paths(
     if "{{" in ref or "${" in ref:
         return "skip", None
 
-    parts = urlsplit(ref)
+    try:
+        parts = urlsplit(ref)
+    except ValueError as exc:
+        return "error", AuditIssue(
+            code="malformed_url",
+            message=f"Malformed URL reference {ref!r}: {exc}",
+        )
     if parts.scheme:
         scheme = parts.scheme.lower()
         if scheme in SKIP_URI_SCHEMES:
@@ -574,6 +698,9 @@ def _normalize_candidate_paths(
                 code="localhost_reference",
                 message=f"Reference points to local host ({ref!r}), which will fail in production",
             )
+        return "skip", None
+
+    if base_is_external:
         return "skip", None
 
     path_only = parts.path
@@ -598,8 +725,8 @@ def _normalize_candidate_paths(
                 depth += 1
         rel_target = "" if norm == "." else norm
     else:
-        html_parent = posixpath.dirname(html_rel)
-        base_parts = [seg for seg in html_parent.split("/") if seg and seg != "."]
+        effective_base = posixpath.dirname(html_rel) if base_dir is None else base_dir
+        base_parts = [seg for seg in effective_base.split("/") if seg and seg != "."]
         rel_parts = [seg for seg in path_only.split("/") if seg and seg != "."]
         depth = len(base_parts)
         for seg in rel_parts:
@@ -612,7 +739,7 @@ def _normalize_candidate_paths(
                     )
             else:
                 depth += 1
-        combined = posixpath.join(html_parent, path_only) if html_parent else path_only
+        combined = posixpath.join(effective_base, path_only) if effective_base else path_only
         norm = posixpath.normpath(combined)
         rel_target = "" if norm == "." else norm
 
@@ -674,6 +801,9 @@ def audit_site(
     errors: list[AuditIssue] = []
     warnings: list[AuditIssue] = []
 
+    if site_dir.is_symlink():
+        errors.append(AuditIssue(code="symlink_forbidden", path=str(site_dir), message="Site root must not be a symlink"))
+
     if not site_dir.exists() or not site_dir.is_dir():
         msg = f"Static site directory not found: {site_dir}"
         if detected_framework:
@@ -688,9 +818,6 @@ def audit_site(
             "errors": [e.to_dict() for e in errors],
             "warnings": [],
         }
-
-    if site_dir.is_symlink():
-        errors.append(AuditIssue(code="symlink_forbidden", path=str(site_dir), message="Site root must not be a symlink"))
 
     exact_files: set[str] = set()
     lower_map: dict[str, str] = {}
@@ -801,16 +928,15 @@ def audit_site(
                     )
                 )
 
-            if ext_lower in BINARY_ASSET_EXTENSIONS:
-                binary_count += 1
-
             if "/" not in rel_file and ext_lower in (".css", ".js") and not HASHED_FILENAME_RE.search(fname):
                 unhashed_top_assets.append(rel_file)
 
             if ext_lower in (".html", ".htm"):
                 html_files.append(rel_file)
 
-            _scan_file_secrets(file_p, rel_file, ext_lower, errors, warnings)
+            is_utf8_text = _scan_file_secrets(file_p, rel_file, ext_lower, errors, warnings)
+            if ext_lower in BINARY_ASSET_EXTENSIONS or not is_utf8_text:
+                binary_count += 1
 
     if file_count > max_files:
         errors.append(
@@ -912,6 +1038,11 @@ def audit_site(
         parser = _LinkExtractor()
         parser.feed(html_text)
         parser.close()
+        base_dir, base_is_external, base_issue = _resolve_document_base(parser.base_href, html_rel)
+        if base_issue is not None:
+            base_issue.path = html_rel
+            base_issue.line = parser.base_line
+            errors.append(base_issue)
         for item in parser.refs:
             status, issue = _normalize_candidate_paths(
                 item.value,
@@ -921,6 +1052,8 @@ def audit_site(
                 item.tag,
                 exact_files,
                 lower_map,
+                base_dir=base_dir,
+                base_is_external=base_is_external,
             )
             if status == "error" and issue is not None:
                 issue.path = html_rel
@@ -935,17 +1068,18 @@ def audit_site(
         if file_count > 50:
             reasons.append(f"{file_count} files > 50")
         if binary_count > 0:
-            reasons.append(f"{binary_count} binary asset(s)")
+            reasons.append(f"{binary_count} binary or non-UTF-8 asset(s)")
+        publish_cmd = f"rapadura publish {shlex.quote(str(site_dir))} --site <slug> --json"
         transport = {
             "mode": "cli_or_stdio",
             "reason": "; ".join(reasons),
-            "command": f"rapadura publish {site_dir} --site <slug> --json",
+            "command": publish_cmd,
         }
         warnings.append(
             AuditIssue(
                 code="prefer_cli_or_stdio_transport",
                 message=(
-                    f"Prefer CLI (`rapadura publish {site_dir} --site <slug>`) or local `rapadura mcp` stdio "
+                    f"Prefer CLI (`{publish_cmd}`) or local `rapadura mcp` stdio "
                     f"with `path` over inline hosted `/mcp` `files` ({transport['reason']})"
                 ),
             )
@@ -1019,7 +1153,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--inline-threshold-kb", type=int, default=INLINE_THRESHOLD_KB_DEFAULT)
     args = parser.parse_args(argv)
 
-    raw_dir = Path(args.directory).resolve()
+    raw_dir = Path(os.path.abspath(args.directory))
     detected_framework: str | None = None
     target_dir = raw_dir
     if args.detect:

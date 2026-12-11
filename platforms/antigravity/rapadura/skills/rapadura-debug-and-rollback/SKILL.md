@@ -28,7 +28,7 @@ Use this workflow when a live Rapadura hotsite (`https://<slug>.rapadura.space`)
      --json
    ```
 
-   Reference: [scripts/verify_live_site.py](scripts/verify_live_site.py).
+   Reference: [scripts/verify_live_site.py](scripts/verify_live_site.py). By default `verify_live_site.py` enforces same-origin verification; pass `--allow-origin 'https://example.com'` if the live URL intentionally redirects to a custom domain.
 
 2. **Inspect server state, traffic logs, and version history via `/mcp`:**
    - Call `show_site` to read the active live version, state, and domain attachments.
@@ -47,7 +47,7 @@ Use this workflow when a live Rapadura hotsite (`https://<slug>.rapadura.space`)
      --json
    ```
 
-   Check the verdict (`candidate_healthier`, `live_healthier`, `both_healthy`, `both_degraded`, `incomplete_coverage`), route status/hash diffs, and assets that pass on the candidate while failing on live. Note that top-level unhashed `.css`/`.js`/images are cached for 1 week by clients whereas HTML answers `Cache-Control: no-cache`.
+   Check the verdict (`candidate_healthier`, `live_healthier`, `both_healthy`, `both_degraded`, `incomplete_coverage`, `unverified_comparison`), route status/hash diffs, and assets that pass on the candidate while failing on live. Note that top-level unhashed `.css`/`.js`/images are cached for 1 week by clients whereas HTML answers `Cache-Control: no-cache`.
 
 4. **Preview, confirm, roll back, and re-verify live:**
    - Call `plan_change` for the candidate target version so the exact rollback plan is explicit.

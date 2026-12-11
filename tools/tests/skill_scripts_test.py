@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+from contextlib import redirect_stdout
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import importlib.util
+import io
 import json
+import os
 from pathlib import Path
+import shlex
 import sys
 import tempfile
 import threading
@@ -193,6 +197,96 @@ class PreflightScriptTests(unittest.TestCase):
             codes = {err["code"] for err in report["errors"]}
             self.assertIn("secret_detected", codes)
 
+    def test_preflight_chunk_word_boundary_speed_base_href_malformed_url_binary_quoting_and_symlink(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # 1. Chunk-edge word-boundary test + 512 KiB multiline split speed test.
+            site = root / "My Site"
+            assets_dir = site / "assets"
+            assets_dir.mkdir(parents=True)
+            (assets_dir / "app.js").write_text("console.log('app');", encoding="utf-8")
+            (assets_dir / "hero.png").write_text("placeholder", encoding="utf-8")
+            (site / "index.html").write_text(
+                '<!doctype html><base href="/assets/">'
+                '<script src="app.js"></script>'
+                '<a href="https://[example.com/x">Bad URL</a>',
+                encoding="utf-8",
+            )
+            ext_dir = site / "ext"
+            ext_dir.mkdir()
+            (ext_dir / "index.html").write_text(
+                '<!doctype html><base href="https://cdn.example.com/v1/">'
+                '<a href="guide">Guide</a>'
+                '<script src="http://localhost:3000/dev.js"></script>',
+                encoding="utf-8",
+            )
+            # Non-UTF-8 .zip asset should force cli_or_stdio even below inline threshold.
+            (site / "archive.zip").write_bytes(b"PK\x03\x04\x00\xff\xfe")
+
+            # Construct single-line JS across chunks (2 * SECRET_SCAN_CHUNK_BYTES) where a separator + token prefix ends
+            # at the exact chunk 2 read edge followed by '_not_a_secret' in chunk 3 -> must NOT false-positive.
+            prefix_token = "gh" + "p_" + ("a" * 20)
+            edge_prefix = ("x" * (2 * preflight.SECRET_SCAN_CHUNK_BYTES - len(prefix_token) - 1)) + ";" + prefix_token
+            (site / "harmless_edge.js").write_text(edge_prefix + "_not_a_secret" + ("x" * 1024), encoding="utf-8")
+
+            # Multi-line 512 KiB file should split linearly and finish quickly.
+            (site / "many_lines.js").write_text("x\n" * 262144, encoding="utf-8")
+
+            t0 = time.monotonic()
+            report = preflight.audit_site(site)
+            elapsed = time.monotonic() - t0
+            self.assertLess(elapsed, 2.0)
+
+            err_codes_by_path = {(e.get("path", ""), e["code"]) for e in report["errors"]}
+            self.assertNotIn(("harmless_edge.js", "secret_detected"), err_codes_by_path)
+            self.assertNotIn(("index.html", "broken_local_reference"), err_codes_by_path)
+            self.assertIn(("index.html", "malformed_url"), err_codes_by_path)
+            self.assertNotIn(("ext/index.html", "broken_local_reference"), err_codes_by_path)
+            self.assertIn(("ext/index.html", "localhost_reference"), err_codes_by_path)
+
+            # Quoted path with spaces and binary detection on .zip.
+            self.assertEqual(report["transport_recommendation"]["mode"], "cli_or_stdio")
+            expected_quoted = shlex.quote(str(site))
+            self.assertIn(expected_quoted, report["transport_recommendation"]["command"])
+            pref_warns = [w for w in report["warnings"] if w["code"] == "prefer_cli_or_stdio_transport"]
+            self.assertEqual(len(pref_warns), 1)
+            self.assertIn(expected_quoted, pref_warns[0]["message"])
+
+            # Verify a real token ending at chunk 2 boundary followed by ';' in chunk 3 IS still detected.
+            real_tok_file = root / "real_edge.js"
+            real_edge_prefix = ("y" * (2 * preflight.SECRET_SCAN_CHUNK_BYTES - len(prefix_token) - 1)) + ";" + prefix_token
+            real_tok_file.write_text(real_edge_prefix + ";" + ("z" * 1024) + "\n", encoding="utf-8")
+            tok_errors: list = []
+            tok_warnings: list = []
+            is_utf8 = preflight._scan_file_secrets(real_tok_file, "real_edge.js", ".js", tok_errors, tok_warnings)
+            self.assertTrue(is_utf8)
+            self.assertEqual([e.code for e in tok_errors], ["secret_detected"])
+
+            # CLI emits JSON even when malformed HTML URL is present.
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = preflight.main([str(site), "--json"])
+            self.assertEqual(rc, 1)
+            cli_payload = json.loads(buf.getvalue())
+            self.assertIn("malformed_url", {e["code"] for e in cli_payload["errors"]})
+
+            # Symlink passed to CLI without --detect must still fail symlink_forbidden.
+            clean_dir = root / "clean_dist"
+            clean_dir.mkdir()
+            (clean_dir / "index.html").write_text("<h1>OK</h1>", encoding="utf-8")
+            sym_dir = root / "dist_link"
+            try:
+                os.symlink(clean_dir, sym_dir)
+            except OSError:
+                sym_dir = None
+            if sym_dir is not None:
+                sym_buf = io.StringIO()
+                with redirect_stdout(sym_buf):
+                    sym_rc = preflight.main([str(sym_dir), "--json"])
+                self.assertEqual(sym_rc, 1)
+                sym_payload = json.loads(sym_buf.getvalue())
+                self.assertIn("symlink_forbidden", {e["code"] for e in sym_payload["errors"]})
+
 
 class RedirectsAndLiveTests(unittest.TestCase):
     def test_redirects_validation_and_live_probing(self) -> None:
@@ -256,6 +350,10 @@ class RedirectsAndLiveTests(unittest.TestCase):
                 unreadable = redirects_dns.validate_redirects_file(r_file)
                 self.assertIn("unreadable_redirects_file", {e.code for e in unreadable.errors})
 
+            with mock.patch.object(Path, "is_file", side_effect=PermissionError("unsearchable parent")):
+                unsearchable = redirects_dns.validate_redirects_file(r_file)
+                self.assertIn("unreadable_redirects_file", {e.code for e in unsearchable.errors})
+
         fake_addrinfo = [
             (2, 1, 6, "", ("192.0.2.10", 443)),
             (2, 1, 6, "", ("192.0.2.99", 443)),
@@ -273,6 +371,42 @@ class RedirectsAndLiveTests(unittest.TestCase):
             err_codes = {e["code"] for e in dns_report["errors"]}
             self.assertIn("extra_dns_ips", err_codes)
             self.assertIn("verify_txt_mismatch", err_codes)
+
+        # Missing DNS tools must fail when verify_token is requested, and only warn otherwise.
+        single_ip = [(2, 1, 6, "", ("192.0.2.10", 443))]
+        with (
+            mock.patch.object(redirects_dns.socket, "getaddrinfo", return_value=single_ip),
+            mock.patch.object(redirects_dns, "_lookup_txt_records", return_value=(None, "dns_tool_unavailable")),
+            mock.patch.object(redirects_dns, "_single_probe", return_value=(200, {}, b"ok")),
+        ):
+            res_req = redirects_dns.check_custom_domain("www.example.com", expected_ip="192.0.2.10", verify_token="abc")
+            self.assertIn("verify_txt_unverified", {e["code"] for e in res_req["errors"]})
+            res_opt = redirects_dns.check_custom_domain("www.example.com", expected_ip="192.0.2.10", verify_token=None)
+            self.assertEqual(res_opt["errors"], [])
+            self.assertIn("dns_tool_unavailable", {w["code"] for w in res_opt["warnings"]})
+
+        # HTTP downgrade and missing Location in HTTPS redirects must both report errors while keeping tls_ok=True.
+        with (
+            mock.patch.object(redirects_dns.socket, "getaddrinfo", return_value=single_ip),
+            mock.patch.object(redirects_dns, "_lookup_txt_records", return_value=(["rapadura-verify=abc"], None)),
+            mock.patch.object(
+                redirects_dns,
+                "_single_probe",
+                side_effect=[(301, {"location": "http://www.example.com/"}, b"")],
+            ),
+        ):
+            downgrade = redirects_dns.check_custom_domain("www.example.com", expected_ip="192.0.2.10", verify_token="abc")
+            self.assertTrue(downgrade["tls_ok"])
+            self.assertIn("https_redirect_downgrade", {e["code"] for e in downgrade["errors"]})
+
+        with (
+            mock.patch.object(redirects_dns.socket, "getaddrinfo", return_value=single_ip),
+            mock.patch.object(redirects_dns, "_lookup_txt_records", return_value=(["rapadura-verify=abc"], None)),
+            mock.patch.object(redirects_dns, "_single_probe", return_value=(302, {}, b"")),
+        ):
+            no_loc = redirects_dns.check_custom_domain("www.example.com", expected_ip="192.0.2.10", verify_token="abc")
+            self.assertTrue(no_loc["tls_ok"])
+            self.assertIn("https_redirect_missing_location", {e["code"] for e in no_loc["errors"]})
 
     def test_verify_live_site_single_and_compare_modes(self) -> None:
         broken_live_routes = {
@@ -294,9 +428,6 @@ class RedirectsAndLiveTests(unittest.TestCase):
             "/bad.js": (200, {"Content-Type": "application/javascript"}, b"console.log(1)"),
         }
         with _StubServer(broken_live_routes) as live_srv, _StubServer(healthy_candidate_routes) as cand_srv:
-            import io
-            from contextlib import redirect_stdout
-
             with redirect_stdout(io.StringIO()):
                 self.assertEqual(verify_live.main(["--url", live_srv.base_url]), 1)
                 self.assertEqual(verify_live.main(["--url", cand_srv.base_url]), 0)
@@ -323,11 +454,12 @@ class RedirectsAndLiveTests(unittest.TestCase):
             "/": (
                 200,
                 {"Content-Type": "text/html; charset=utf-8"},
-                b"<!doctype html><base href='/static/'><picture><source srcset='hero.webp 2x'></picture>"
+                b"<!doctype html><base href='/static/'><picture><source srcset='hero.webp 2x, /caf\xc3\xa9.png 1x'></picture>"
                 b"<script src='/bundle'></script><script src='/app.js?v=1'></script><script src='/app.js?v=2'></script>",
             ),
             "/redirect-dead": (302, {"Content-Type": "text/html"}, b""),
             "/static/hero.webp": (200, {"Content-Type": "image/webp"}, b"RIFF"),
+            "/caf%C3%A9.png": (200, {"Content-Type": "image/png"}, b"PNG"),
             "/bundle": (200, {"Content-Type": "text/html"}, b"<h1>not js</h1>"),
             "/app.js?v=1": (404, {"Content-Type": "text/html"}, b"404"),
             "/app.js?v=2": (200, {"Content-Type": "application/javascript"}, b"console.log(2)"),
@@ -344,6 +476,7 @@ class RedirectsAndLiveTests(unittest.TestCase):
                 self.assertIn("asset_check_failed", err_codes)
                 checked_paths = {a["path"]: a for a in live_report["assets"]}
                 self.assertTrue(checked_paths["/static/hero.webp"]["ok"])
+                self.assertTrue(checked_paths["/café.png"]["ok"])
                 self.assertFalse(checked_paths["/bundle"]["ok"])
                 self.assertFalse(checked_paths["/app.js?v=1"]["ok"])
                 self.assertTrue(checked_paths["/app.js?v=2"]["ok"])
@@ -351,6 +484,111 @@ class RedirectsAndLiveTests(unittest.TestCase):
                 cand_report = verify_live.inspect_site_url(cand_srv.base_url, [], enforce_same_origin=True)
                 self.assertFalse(cand_report["ok"])
                 self.assertEqual(cand_report["errors"][0]["code"], "cross_origin_redirect")
+
+                # Single-URL CLI must reject cross-origin redirect unless --allow-origin is provided.
+                with redirect_stdout(io.StringIO()):
+                    self.assertEqual(verify_live.main(["--url", cand_srv.base_url]), 1)
+                custom_routes = {
+                    "/": (302, {"Location": live_srv.base_url + "/ok", "Content-Type": "text/html"}, b""),
+                }
+                ok_dest_routes = {
+                    "/ok": (200, {"Content-Type": "text/html"}, b"<h1>Custom</h1><script src='/main.js'></script>"),
+                    "/main.js": (200, {"Content-Type": "application/javascript"}, b"console.log(1)"),
+                }
+                with _StubServer(custom_routes) as redir_srv, _StubServer(ok_dest_routes) as dest_srv:
+                    redir_srv.routes["/"] = (302, {"Location": dest_srv.base_url + "/ok", "Content-Type": "text/html"}, b"")
+                    with redirect_stdout(io.StringIO()):
+                        self.assertEqual(verify_live.main(["--url", redir_srv.base_url]), 1)
+                        self.assertEqual(verify_live.main(["--url", redir_srv.base_url, "--allow-origin", dest_srv.base_url]), 0)
+
+    def test_verify_live_round2_asset_redirect_malformed_redirect_and_route_ranking(self) -> None:
+        # 1. Malformed Location redirect on '/' must record malformed_redirect_url and still check '/about' + emit JSON.
+        bad_redir_routes = {
+            "/": (302, {"Location": "https://[broken", "Content-Type": "text/html"}, b""),
+            "/about": (200, {"Content-Type": "text/html"}, b"<h1>About OK</h1>"),
+        }
+        with _StubServer(bad_redir_routes) as bad_srv:
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = verify_live.main(["--url", bad_srv.base_url, "--routes", "/about", "--json"])
+            self.assertEqual(rc, 1)
+            payload = json.loads(buf.getvalue())
+            self.assertEqual([e["code"] for e in payload["errors"]], ["malformed_redirect_url"])
+            routes_map = {r["route"]: r for r in payload["routes"]}
+            self.assertFalse(routes_map["/"]["ok"])
+            self.assertTrue(routes_map["/about"]["ok"])
+
+        # 2. Off-origin candidate asset redirect must fail, keep same-origin asset redirects passing, and withhold healthier verdict.
+        live_asset_routes = {
+            "/": (200, {"Content-Type": "text/html"}, b"<!doctype html><script src='/app.js'></script>"),
+            "/app.js": (200, {"Content-Type": "application/javascript"}, b"console.log('live')"),
+        }
+        with _StubServer(live_asset_routes) as live_srv:
+            cand_asset_routes = {
+                "/": (
+                    200,
+                    {"Content-Type": "text/html"},
+                    b"<!doctype html><script src='/app.js'></script><link rel='stylesheet' href='/site.css'>",
+                ),
+                "/app.js": (302, {"Location": live_srv.base_url + "/app.js"}, b""),
+                "/site.css": (302, {"Location": "/assets/site.css"}, b""),
+                "/assets/site.css": (200, {"Content-Type": "text/css"}, b"body{}"),
+            }
+            with _StubServer(cand_asset_routes) as cand_srv:
+                live_srv.routes["/"] = (
+                    200,
+                    {"Content-Type": "text/html"},
+                    b"<!doctype html><script src='/app.js'></script><link rel='stylesheet' href='/site.css'>",
+                )
+                live_srv.routes["/app.js"] = (404, {"Content-Type": "text/html"}, b"404")
+                live_srv.routes["/site.css"] = (200, {"Content-Type": "text/css"}, b"body{}")
+
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    rc = verify_live.main(["--url", live_srv.base_url, "--compare", cand_srv.base_url, "--json"])
+                self.assertEqual(rc, 0)
+                cmp_payload = json.loads(buf.getvalue())
+                cand_assets = {a["path"]: a for a in cmp_payload["candidate"]["assets"]}
+                self.assertFalse(cand_assets["/app.js"]["ok"])
+                self.assertTrue(cand_assets["/site.css"]["ok"])
+                self.assertNotIn("/app.js", cmp_payload["comparison"]["broken_on_live_ok_on_candidate"])
+                self.assertEqual(cmp_payload["comparison"]["verdict"], "unverified_comparison")
+                self.assertIn("/app.js", cmp_payload["comparison"]["uncomparable_assets"])
+
+        # 3. Live cross-origin redirect on /about must withhold candidate_healthier even if candidate /about returns 200.
+        with _StubServer({"/": (200, {"Content-Type": "text/html"}, b"<h1>Custom</h1>"), "/about": (200, {"Content-Type": "text/html"}, b"<h1>Custom About</h1>")}) as ext_srv:
+            live_routes = {
+                "/": (200, {"Content-Type": "text/html"}, b"<h1>Live</h1>"),
+                "/about": (302, {"Location": ext_srv.base_url + "/about"}, b""),
+            }
+            cand_routes = {
+                "/": (200, {"Content-Type": "text/html"}, b"<h1>Cand</h1>"),
+                "/about": (200, {"Content-Type": "text/html"}, b"<h1>Cand About</h1>"),
+            }
+            with _StubServer(live_routes) as live_srv, _StubServer(cand_routes) as cand_srv:
+                live_rep = verify_live.inspect_site_url(live_srv.base_url, ["/about"], enforce_same_origin=True)
+                cand_rep = verify_live.inspect_site_url(cand_srv.base_url, ["/about"], enforce_same_origin=True)
+                comp = verify_live.compare_sites(live_rep, cand_rep)
+                self.assertEqual(comp["verdict"], "unverified_comparison")
+                self.assertEqual(comp["uncomparable_routes"], ["/about"])
+
+        # 4. Candidate failing a critical working route (1 route error) must NOT outrank live with 2 broken assets.
+        live_degraded_assets = {
+            "/": (200, {"Content-Type": "text/html"}, b"<!doctype html><script src='/a.js'></script><script src='/b.js'></script>"),
+            "/about": (200, {"Content-Type": "text/html"}, b"<h1>About</h1>"),
+            "/a.js": (404, {"Content-Type": "text/html"}, b"404"),
+            "/b.js": (404, {"Content-Type": "text/html"}, b"404"),
+        }
+        cand_broken_route = {
+            "/": (404, {"Content-Type": "text/html"}, b"<h1>Missing Home</h1>"),
+            "/about": (200, {"Content-Type": "text/html"}, b"<h1>About</h1>"),
+        }
+        with _StubServer(live_degraded_assets) as live_srv, _StubServer(cand_broken_route) as cand_srv:
+            live_rep = verify_live.inspect_site_url(live_srv.base_url, ["/about"])
+            cand_rep = verify_live.inspect_site_url(cand_srv.base_url, ["/about"])
+            comp = verify_live.compare_sites(live_rep, cand_rep)
+            self.assertEqual(comp["verdict"], "live_healthier")
+            self.assertEqual(comp["candidate_route_regressions"], ["/"])
 
 
 if __name__ == "__main__":

@@ -11,7 +11,7 @@ import json
 import sys
 import urllib.error
 import urllib.request
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import quote, urljoin, urlsplit, urlunsplit
 
 DEFAULT_TIMEOUT_SECONDS = 10.0
 DEFAULT_MAX_ASSETS = 40
@@ -132,17 +132,60 @@ class _HtmlInspector(HTMLParser):
         return " ".join("".join(self.title_parts).split())
 
 
+def _encode_netloc(netloc: str) -> str:
+    if not netloc:
+        return ""
+    userinfo, sep, hostport = netloc.rpartition("@")
+    if hostport.startswith("["):
+        host, close_bracket, rest = hostport.partition("]")
+        encoded_hostport = f"{host.lower()}{close_bracket}{rest}"
+    else:
+        host, colon, port = hostport.partition(":")
+        try:
+            host.encode("ascii")
+            encoded_host = host.lower()
+        except UnicodeEncodeError:
+            encoded_host = host.encode("idna").decode("ascii").lower()
+        encoded_hostport = f"{encoded_host}{colon}{port}"
+    return f"{userinfo}{sep}{encoded_hostport}" if sep else encoded_hostport
+
+
+def _normalize_origin(raw: str) -> str:
+    parts = urlsplit(raw.strip())
+    scheme = parts.scheme.lower()
+    if scheme not in ("http", "https") or not parts.netloc:
+        raise ValueError(f"Invalid http(s) URL: {raw!r}")
+    return f"{scheme}://{_encode_netloc(parts.netloc)}"
+
+
 def _normalize_base_url(raw: str) -> str:
     parts = urlsplit(raw.strip())
-    if parts.scheme not in ("http", "https") or not parts.netloc:
+    scheme = parts.scheme.lower()
+    if scheme not in ("http", "https") or not parts.netloc:
         raise ValueError(f"Invalid http(s) URL: {raw!r}")
-    return f"{parts.scheme}://{parts.netloc}{parts.path.rstrip('/')}"
+    return f"{scheme}://{_encode_netloc(parts.netloc)}{parts.path.rstrip('/')}"
+
+
+def _encode_request_url(url: str) -> str:
+    parts = urlsplit(url)
+    path = quote(parts.path, safe="/:@!$&'()*+,;=-._~%")
+    query = quote(parts.query, safe="/?:@!$&'()*+,;=-._~%")
+    netloc = _encode_netloc(parts.netloc) if parts.netloc else ""
+    return urlunsplit((parts.scheme, netloc, path, query, ""))
+
+
+class _EncodingRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        encoded_newurl = _encode_request_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, encoded_newurl)
 
 
 def _fetch(url: str, *, method: str = "GET", timeout: float = DEFAULT_TIMEOUT_SECONDS) -> tuple[int, str, dict[str, str], bytes]:
-    req = urllib.request.Request(url, method=method, headers={"User-Agent": "rapadura-verify-live/0.1"})
+    encoded_url = _encode_request_url(url)
+    req = urllib.request.Request(encoded_url, method=method, headers={"User-Agent": "rapadura-verify-live/0.1"})
+    opener = urllib.request.build_opener(_EncodingRedirectHandler())
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with opener.open(req, timeout=timeout) as resp:
             headers = {k.lower(): v for k, v in resp.headers.items()}
             body = resp.read() if method == "GET" else b""
             return resp.status, resp.geturl(), headers, body
@@ -155,14 +198,14 @@ def _fetch(url: str, *, method: str = "GET", timeout: float = DEFAULT_TIMEOUT_SE
             err.close()
 
 
-def _probe_asset(url: str, timeout: float) -> tuple[int, str, str]:
+def _probe_asset(url: str, timeout: float) -> tuple[int, str, str, str]:
     try:
-        status, _, headers, _ = _fetch(url, method="HEAD", timeout=timeout)
+        status, final_url, headers, _ = _fetch(url, method="HEAD", timeout=timeout)
         if status in (405, 501):
-            status, _, headers, _ = _fetch(url, method="GET", timeout=timeout)
+            status, final_url, headers, _ = _fetch(url, method="GET", timeout=timeout)
     except (urllib.error.URLError, http.client.HTTPException, OSError) as exc:
         raise RuntimeError(str(exc)) from exc
-    return status, headers.get("content-type", ""), headers.get("cache-control", "")
+    return status, final_url, headers.get("content-type", ""), headers.get("cache-control", "")
 
 
 def _asset_mime_ok(asset_url: str, content_type: str, kind: str = "") -> bool:
@@ -182,11 +225,14 @@ def inspect_site_url(
     *,
     max_assets: int = DEFAULT_MAX_ASSETS,
     timeout: float = DEFAULT_TIMEOUT_SECONDS,
-    enforce_same_origin: bool = False,
+    enforce_same_origin: bool = True,
+    allowed_origins: list[str] | tuple[str, ...] | set[str] | None = None,
 ) -> dict[str, object]:
     normalized = _normalize_base_url(base_url)
-    origin_parts = urlsplit(normalized)
-    origin = f"{origin_parts.scheme}://{origin_parts.netloc}"
+    origin = _normalize_origin(normalized)
+    permitted_origins = {origin}
+    for extra_origin in allowed_origins or ():
+        permitted_origins.add(_normalize_origin(extra_origin))
 
     ordered_routes: list[str] = []
     for r in ["/", *routes]:
@@ -204,18 +250,25 @@ def inspect_site_url(
         target_url = normalized + route
         try:
             status, final_url, headers, body = _fetch(target_url, method="GET", timeout=timeout)
+            final_parts = urlsplit(final_url)
         except (urllib.error.URLError, http.client.HTTPException, OSError) as exc:
             err_code = "incomplete_response" if isinstance(exc, http.client.HTTPException) else "network_error"
             fatal_transport_error = f"{target_url}: {exc}"
-            errors.append({"code": err_code, "url": target_url, "message": fatal_transport_error})
+            errors.append({"code": err_code, "route": route, "url": target_url, "message": fatal_transport_error})
             route_results.append(
-                {"route": route, "url": target_url, "status": None, "ok": False, "error": str(exc)}
+                {"route": route, "url": target_url, "status": None, "ok": False, "comparable": True, "error": str(exc)}
+            )
+            continue
+        except ValueError as exc:
+            msg = f"{target_url} hit malformed redirect URL: {exc}"
+            errors.append({"code": "malformed_redirect_url", "route": route, "url": target_url, "message": msg})
+            route_results.append(
+                {"route": route, "url": target_url, "status": None, "ok": False, "comparable": True, "error": msg}
             )
             continue
 
-        final_parts = urlsplit(final_url)
-        final_origin = f"{final_parts.scheme}://{final_parts.netloc}"
-        if enforce_same_origin and final_origin != origin:
+        final_origin = f"{final_parts.scheme.lower()}://{_encode_netloc(final_parts.netloc)}"
+        if enforce_same_origin and final_origin not in permitted_origins:
             msg = f"{target_url} redirected cross-origin to {final_origin}; cannot verify redirected content as {origin}"
             errors.append(
                 {
@@ -234,6 +287,8 @@ def inspect_site_url(
                     "final_url": final_url,
                     "status": status,
                     "ok": False,
+                    "comparable": False,
+                    "unverified_origin": True,
                     "error": msg,
                 }
             )
@@ -277,7 +332,7 @@ def inspect_site_url(
                         }
                     )
                     continue
-                if f"{a_parts.scheme}://{a_parts.netloc}" != final_origin:
+                if f"{a_parts.scheme.lower()}://{_encode_netloc(a_parts.netloc)}" != final_origin:
                     continue
                 if abs_asset not in seen_assets:
                     seen_assets.add(abs_asset)
@@ -306,6 +361,7 @@ def inspect_site_url(
                 "sha256": sha,
                 "title": title,
                 "ok": ok,
+                "comparable": True,
             }
         )
 
@@ -314,39 +370,98 @@ def inspect_site_url(
         a_parts = urlsplit(asset_url)
         rel_asset = (a_parts.path or "/") + (f"?{a_parts.query}" if a_parts.query else "")
         try:
-            a_status, a_ctype, a_cache = _probe_asset(asset_url, timeout)
-            mime_valid = _asset_mime_ok(asset_url, a_ctype, kind=asset_kind)
-            a_ok = a_status == 200 and mime_valid
-            if not a_ok:
-                reason = f"HTTP {a_status}" if a_status != 200 else f"unexpected MIME {a_ctype!r} (looks like HTML fallback)"
-                errors.append(
-                    {
-                        "code": "asset_check_failed",
-                        "asset": rel_asset,
-                        "kind": asset_kind,
-                        "url": asset_url,
-                        "status": a_status,
-                        "content_type": a_ctype,
-                        "message": f"Asset {rel_asset} ({asset_kind}) failed: {reason}",
-                    }
-                )
+            a_status, a_final_url, a_ctype, a_cache = _probe_asset(asset_url, timeout)
+            a_final_parts = urlsplit(a_final_url)
+        except ValueError as exc:
+            msg = f"Asset {rel_asset} ({asset_kind}) hit malformed redirect URL: {exc}"
+            errors.append(
+                {
+                    "code": "malformed_redirect_url",
+                    "asset": rel_asset,
+                    "kind": asset_kind,
+                    "url": asset_url,
+                    "message": msg,
+                }
+            )
             asset_results.append(
                 {
                     "path": rel_asset,
                     "kind": asset_kind,
                     "url": asset_url,
-                    "status": a_status,
-                    "content_type": a_ctype,
-                    "cache_control": a_cache,
-                    "ok": a_ok,
+                    "status": None,
+                    "ok": False,
+                    "error": msg,
                 }
             )
+            continue
         except Exception as exc:
             errors.append({"code": "asset_network_error", "asset": rel_asset, "url": asset_url, "message": str(exc)})
             asset_results.append({"path": rel_asset, "kind": asset_kind, "url": asset_url, "status": None, "ok": False, "error": str(exc)})
+            continue
 
+        a_final_origin = f"{a_final_parts.scheme.lower()}://{_encode_netloc(a_final_parts.netloc)}"
+        if enforce_same_origin and a_final_origin not in permitted_origins:
+            msg = f"Asset {rel_asset} ({asset_kind}) redirected cross-origin to {a_final_origin}; cannot verify redirected asset as {origin}"
+            errors.append(
+                {
+                    "code": "cross_origin_asset_redirect",
+                    "asset": rel_asset,
+                    "kind": asset_kind,
+                    "url": asset_url,
+                    "final_url": a_final_url,
+                    "status": a_status,
+                    "message": msg,
+                }
+            )
+            asset_results.append(
+                {
+                    "path": rel_asset,
+                    "kind": asset_kind,
+                    "url": asset_url,
+                    "final_url": a_final_url,
+                    "status": a_status,
+                    "content_type": a_ctype,
+                    "cache_control": a_cache,
+                    "ok": False,
+                    "unverified_origin": True,
+                    "error": msg,
+                }
+            )
+            continue
+
+        mime_valid = _asset_mime_ok(a_final_url, a_ctype, kind=asset_kind)
+        a_ok = a_status == 200 and mime_valid
+        if not a_ok:
+            reason = f"HTTP {a_status}" if a_status != 200 else f"unexpected MIME {a_ctype!r} (looks like HTML fallback)"
+            errors.append(
+                {
+                    "code": "asset_check_failed",
+                    "asset": rel_asset,
+                    "kind": asset_kind,
+                    "url": asset_url,
+                    "final_url": a_final_url,
+                    "status": a_status,
+                    "content_type": a_ctype,
+                    "message": f"Asset {rel_asset} ({asset_kind}) failed: {reason}",
+                }
+            )
+        asset_results.append(
+            {
+                "path": rel_asset,
+                "kind": asset_kind,
+                "url": asset_url,
+                "final_url": a_final_url,
+                "status": a_status,
+                "content_type": a_ctype,
+                "cache_control": a_cache,
+                "ok": a_ok,
+            }
+        )
+
+    unverified_routes = [str(r["route"]) for r in route_results if r.get("unverified_origin")]
+    unverified_assets = [str(a["path"]) for a in asset_results if a.get("unverified_origin")]
     assets_skipped = max(0, len(discovered_assets) - len(asset_results))
-    coverage_complete = assets_skipped == 0
+    coverage_complete = assets_skipped == 0 and not unverified_routes and not unverified_assets
     if errors:
         status_label = "fail"
         overall_ok = False
@@ -364,6 +479,8 @@ def inspect_site_url(
         "ok": overall_ok,
         "coverage_complete": coverage_complete,
         "assets_skipped": assets_skipped,
+        "unverified_routes": unverified_routes,
+        "unverified_assets": unverified_assets,
         "routes": route_results,
         "assets_checked": len(asset_results),
         "assets_total_discovered": len(discovered_assets),
@@ -378,17 +495,33 @@ def compare_sites(live: dict[str, object], candidate: dict[str, object]) -> dict
     all_route_keys = list(dict.fromkeys([*live_routes.keys(), *cand_routes.keys()]))
 
     route_diffs: list[dict[str, object]] = []
+    uncomparable_routes: list[str] = []
+    candidate_route_regressions: list[str] = []
+    live_route_regressions: list[str] = []
+
     for key in all_route_keys:
         lr = live_routes.get(key, {})
         cr = cand_routes.get(key, {})
+        live_unverified = bool(lr.get("unverified_origin"))
+        cand_unverified = bool(cr.get("unverified_origin"))
+        comparable = (not live_unverified) and (not cand_unverified)
+        if not comparable:
+            uncomparable_routes.append(key)
+        else:
+            if lr.get("ok") and not cr.get("ok"):
+                candidate_route_regressions.append(key)
+            elif cr.get("ok") and not lr.get("ok"):
+                live_route_regressions.append(key)
         differs = (
-            lr.get("status") != cr.get("status")
+            (not comparable)
+            or lr.get("status") != cr.get("status")
             or lr.get("sha256") != cr.get("sha256")
             or lr.get("content_type") != cr.get("content_type")
         )
         route_diffs.append(
             {
                 "route": key,
+                "comparable": comparable,
                 "live_status": lr.get("status"),
                 "candidate_status": cr.get("status"),
                 "live_sha256": lr.get("sha256"),
@@ -399,11 +532,15 @@ def compare_sites(live: dict[str, object], candidate: dict[str, object]) -> dict
 
     live_assets = {a["path"]: a for a in live["assets"]}  # type: ignore[index]
     cand_assets = {a["path"]: a for a in candidate["assets"]}  # type: ignore[index]
+    uncomparable_assets = sorted(
+        {str(a["path"]) for a in live["assets"] if a.get("unverified_origin")}  # type: ignore[index]
+        | {str(a["path"]) for a in candidate["assets"] if a.get("unverified_origin")}  # type: ignore[index]
+    )
 
     broken_on_live_ok_on_candidate = sorted(
         path
         for path, la in live_assets.items()
-        if not la.get("ok") and cand_assets.get(path, {}).get("ok")
+        if not la.get("unverified_origin") and not la.get("ok") and cand_assets.get(path, {}).get("ok")
     )
     ok_on_live_broken_on_candidate = sorted(
         path
@@ -413,17 +550,14 @@ def compare_sites(live: dict[str, object], candidate: dict[str, object]) -> dict
 
     live_err_count = len(live["errors"])  # type: ignore[arg-type]
     cand_err_count = len(candidate["errors"])  # type: ignore[arg-type]
+    live_route_errs = sum(1 for r in live_routes.values() if not r.get("ok") and not r.get("unverified_origin"))
+    cand_route_errs = sum(1 for r in cand_routes.values() if not r.get("ok") and not r.get("unverified_origin"))
     live_cov = bool(live.get("coverage_complete", True))
     cand_cov = bool(candidate.get("coverage_complete", True))
     coverage_complete = live_cov and cand_cov
 
-    if cand_err_count > 0 and live_err_count > 0:
-        if cand_cov and cand_err_count < live_err_count:
-            verdict = "candidate_healthier"
-        elif live_cov and live_err_count < cand_err_count:
-            verdict = "live_healthier"
-        else:
-            verdict = "both_degraded"
+    if uncomparable_routes or uncomparable_assets:
+        verdict = "unverified_comparison"
     elif live_err_count == 0 and cand_err_count == 0:
         verdict = "both_healthy" if coverage_complete else "incomplete_coverage"
     elif cand_err_count == 0 and live_err_count > 0:
@@ -431,7 +565,18 @@ def compare_sites(live: dict[str, object], candidate: dict[str, object]) -> dict
     elif live_err_count == 0 and cand_err_count > 0:
         verdict = "live_healthier" if live_cov else "incomplete_coverage"
     else:
-        verdict = "both_degraded"
+        cand_better = cand_cov and not candidate_route_regressions and (
+            cand_route_errs < live_route_errs or (cand_route_errs == live_route_errs and cand_err_count < live_err_count)
+        )
+        live_better = live_cov and not live_route_regressions and (
+            live_route_errs < cand_route_errs or (live_route_errs == cand_route_errs and live_err_count < cand_err_count)
+        )
+        if cand_better and not live_better:
+            verdict = "candidate_healthier"
+        elif live_better and not cand_better:
+            verdict = "live_healthier"
+        else:
+            verdict = "both_degraded"
 
     return {
         "verdict": verdict,
@@ -440,6 +585,10 @@ def compare_sites(live: dict[str, object], candidate: dict[str, object]) -> dict
         "candidate_coverage_complete": cand_cov,
         "live_error_count": live_err_count,
         "candidate_error_count": cand_err_count,
+        "uncomparable_routes": uncomparable_routes,
+        "uncomparable_assets": uncomparable_assets,
+        "candidate_route_regressions": candidate_route_regressions,
+        "live_route_regressions": live_route_regressions,
         "route_diffs": route_diffs,
         "broken_on_live_ok_on_candidate": broken_on_live_ok_on_candidate,
         "ok_on_live_broken_on_candidate": ok_on_live_broken_on_candidate,
@@ -451,19 +600,25 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--url", required=True, help="Live Rapadura site URL (e.g. https://site.rapadura.space)")
     parser.add_argument("--routes", nargs="*", default=[], help="Additional routes to check beyond '/'")
     parser.add_argument("--compare", help="Candidate immutable version URL (e.g. https://site--v2.rapadura.space)")
+    parser.add_argument(
+        "--allow-origin",
+        action="append",
+        default=[],
+        help="Additional trusted origin (e.g. https://www.example.com) allowed for live --url redirects",
+    )
     parser.add_argument("--max-assets", type=int, default=DEFAULT_MAX_ASSETS)
     parser.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT_SECONDS)
     parser.add_argument("--json", action="store_true", help="Emit JSON report")
     args = parser.parse_args(argv)
 
-    is_compare = bool(args.compare)
     try:
         live_report = inspect_site_url(
             args.url,
             args.routes,
             max_assets=args.max_assets,
             timeout=args.timeout,
-            enforce_same_origin=is_compare,
+            enforce_same_origin=True,
+            allowed_origins=args.allow_origin,
         )
         compare_report = (
             inspect_site_url(
@@ -502,6 +657,10 @@ def main(argv: list[str] | None = None) -> int:
                     f"  {rd['route']}: live={rd['live_status']} ({rd['live_sha256']}) vs "
                     f"candidate={rd['candidate_status']} ({rd['candidate_sha256']})"
                 )
+            if diff["uncomparable_routes"]:
+                print(f"  Uncomparable routes (cross-origin redirect): {', '.join(diff['uncomparable_routes'])}")
+            if diff["uncomparable_assets"]:
+                print(f"  Uncomparable assets (cross-origin redirect): {', '.join(diff['uncomparable_assets'])}")
             if diff["broken_on_live_ok_on_candidate"]:
                 print(f"  Assets fixed in candidate: {', '.join(diff['broken_on_live_ok_on_candidate'])}")
         return 0 if reachable_both else 1

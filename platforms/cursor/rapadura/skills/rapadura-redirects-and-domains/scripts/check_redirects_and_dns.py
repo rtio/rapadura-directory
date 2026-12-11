@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass, field
+import http.client
 import ipaddress
 import json
 import os
@@ -129,11 +130,10 @@ def _local_target_exists(target: str, exact_files: set[str]) -> bool:
 
 def validate_redirects_file(redirects_path: Path, site_dir: Path | None = None) -> RedirectValidation:
     res = RedirectValidation()
-    if not redirects_path.is_file():
-        res.errors.append(Issue(code="missing_redirects_file", message=f"Redirects file not found: {redirects_path}"))
-        return res
-
     try:
+        if not redirects_path.is_file():
+            res.errors.append(Issue(code="missing_redirects_file", message=f"Redirects file not found: {redirects_path}"))
+            return res
         text = redirects_path.read_text(encoding="utf-8", errors="replace")
     except OSError as exc:
         res.errors.append(Issue(code="unreadable_redirects_file", message=f"Could not read redirects file {redirects_path}: {exc}"))
@@ -304,10 +304,15 @@ def validate_redirects_file(redirects_path: Path, site_dir: Path | None = None) 
         checked.update(in_walk)
 
     if site_dir is not None:
-        if not site_dir.is_dir():
+        try:
+            is_dir = site_dir.is_dir()
+            exact_files = _walk_site_exact_files(site_dir) if is_dir else set()
+        except OSError as exc:
+            res.errors.append(Issue(code="unreadable_site_dir", message=f"Could not inspect site directory {site_dir}: {exc}"))
+            return res
+        if not is_dir:
             res.errors.append(Issue(code="missing_site_dir", message=f"Site directory not found: {site_dir}"))
         else:
-            exact_files = _walk_site_exact_files(site_dir)
             if res.has_spa_fallback and "index.html" not in exact_files:
                 res.errors.append(
                     Issue(
@@ -618,12 +623,20 @@ def check_custom_domain(
     txt_name = f"_rapadura-verify.{domain}"
     txt_values, txt_warn = _lookup_txt_records(txt_name, timeout)
     if txt_warn:
-        warnings.append(
-            Issue(
-                code=txt_warn,
-                message=f"Neither 'dig' nor 'nslookup' available locally to verify TXT record {txt_name}",
-            ).to_dict()
-        )
+        if verify_token is not None:
+            errors.append(
+                Issue(
+                    code="verify_txt_unverified",
+                    message=f"Cannot verify requested TXT token for {txt_name}: neither 'dig' nor 'nslookup' is available locally",
+                ).to_dict()
+            )
+        else:
+            warnings.append(
+                Issue(
+                    code=txt_warn,
+                    message=f"Neither 'dig' nor 'nslookup' available locally to verify TXT record {txt_name}",
+                ).to_dict()
+            )
     elif verify_token is not None:
         expected_txt = f"rapadura-verify={verify_token}"
         if not txt_values or not any(val == expected_txt for val in txt_values):
@@ -634,13 +647,13 @@ def check_custom_domain(
                 ).to_dict()
             )
 
-    # Probe HTTPS with bounded redirect hops to catch TLS errors and CDN redirect loops.
+    # Probe HTTPS with bounded redirect hops to catch TLS errors, HTTP downgrades, and CDN redirect loops.
     opener = _build_no_redirect_opener()
     curr_url = f"https://{domain}/"
     hops: list[dict[str, object]] = []
     seen_hop_urls: set[str] = set()
     tls_ok = False
-    for _ in range(MAX_REDIRECT_HOPS + 1):
+    for hop_idx in range(MAX_REDIRECT_HOPS + 1):
         if curr_url in seen_hop_urls:
             errors.append(
                 Issue(
@@ -652,10 +665,19 @@ def check_custom_domain(
         seen_hop_urls.add(curr_url)
         try:
             status, headers, _ = _single_probe(opener, curr_url, timeout)
-            tls_ok = True
-            loc = headers.get("location", "")
+            if hop_idx == 0:
+                tls_ok = True
+            loc = headers.get("location", "").strip()
             hops.append({"url": curr_url, "status": status, "location": loc})
-            if 300 <= status < 400 and loc:
+            if status in (301, 302, 303, 307, 308):
+                if not loc:
+                    errors.append(
+                        Issue(
+                            code="https_redirect_missing_location",
+                            message=f"HTTPS request to {curr_url} returned redirect HTTP {status} without a Location header",
+                        ).to_dict()
+                    )
+                    break
                 if len(hops) > MAX_REDIRECT_HOPS:
                     errors.append(
                         Issue(
@@ -664,7 +686,26 @@ def check_custom_domain(
                         ).to_dict()
                     )
                     break
-                curr_url = urljoin(curr_url, loc)
+                try:
+                    next_url = urljoin(curr_url, loc)
+                    next_parts = urlsplit(next_url)
+                except ValueError as exc:
+                    errors.append(
+                        Issue(
+                            code="https_invalid_redirect_location",
+                            message=f"HTTPS redirect from {curr_url} returned malformed Location {loc!r}: {exc}",
+                        ).to_dict()
+                    )
+                    break
+                if next_parts.scheme.lower() != "https" or not next_parts.netloc:
+                    errors.append(
+                        Issue(
+                            code="https_redirect_downgrade",
+                            message=f"HTTPS redirect from {curr_url} downgraded or resolved to non-HTTPS target {next_url!r}",
+                        ).to_dict()
+                    )
+                    break
+                curr_url = next_url
                 continue
             if status >= 400:
                 warnings.append(
@@ -674,7 +715,7 @@ def check_custom_domain(
                     ).to_dict()
                 )
             break
-        except (urllib.error.URLError, ssl.SSLError, OSError) as exc:
+        except (urllib.error.URLError, http.client.HTTPException, ssl.SSLError, OSError) as exc:
             errors.append(
                 Issue(
                     code="https_probe_failed",
