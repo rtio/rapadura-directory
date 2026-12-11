@@ -259,6 +259,54 @@ class _RawRedirectHandler(urllib.request.HTTPRedirectHandler):
     http_error_300 = http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
 
 
+def _parse_transfer_encoding(raw_headers: list[str]) -> list[str]:
+    return [tok.strip(" \t").lower() for hdr in raw_headers for tok in hdr.split(",") if tok.strip(" \t")]
+
+
+class _NormalizedHTTPResponse(http.client.HTTPResponse):
+    def begin(self, *args, **kwargs):
+        super().begin(*args, **kwargs)
+        if self.headers is None:
+            return
+        raw_te = [str(v) for v in (self.headers.get_all("transfer-encoding") or [])]
+        if not raw_te:
+            return
+        te_tokens = _parse_transfer_encoding(raw_te)
+        is_bodyless = (
+            self.status in (http.client.NO_CONTENT, http.client.NOT_MODIFIED)
+            or (100 <= self.status < 200)
+            or self._method == "HEAD"
+        )
+        if not is_bodyless and te_tokens == ["chunked"]:
+            self.chunked = True
+            self.chunk_left = None
+            self.length = None
+        else:
+            self.chunked = False
+            self.chunk_left = None
+
+
+class _NormalizedHTTPConnection(http.client.HTTPConnection):
+    response_class = _NormalizedHTTPResponse
+
+
+class _NormalizedHTTPSConnection(http.client.HTTPSConnection):
+    response_class = _NormalizedHTTPResponse
+
+
+class _NormalizedHTTPHandler(urllib.request.HTTPHandler):
+    def http_open(self, req):
+        return self.do_open(_NormalizedHTTPConnection, req)
+
+
+class _NormalizedHTTPSHandler(urllib.request.HTTPSHandler):
+    def https_open(self, req):
+        conn_kwargs: dict[str, object] = {"context": self._context}
+        if hasattr(self, "_check_hostname"):
+            conn_kwargs["check_hostname"] = self._check_hostname
+        return self.do_open(_NormalizedHTTPSConnection, req, **conn_kwargs)
+
+
 def _encode_host(hostname: str) -> str:
     if ":" in hostname:
         return f"[{hostname.lower()}]"
@@ -364,16 +412,20 @@ def _read_response_stream(
         raw_te_headers = [str(v) for v in (http_resp.headers.get_all("transfer-encoding") or [])]
     elif headers is not None and "transfer-encoding" in headers:
         raw_te_headers = [headers["transfer-encoding"]]
-    te_tokens = [tok.strip().lower() for hdr in raw_te_headers for tok in hdr.split(",") if tok.strip()]
-
-    if http_resp is not None:
-        is_chunked = bool(getattr(http_resp, "chunked", False))
-        if not is_bodyless and te_tokens and not is_chunked and te_tokens != ["identity"]:
+    te_tokens = _parse_transfer_encoding(raw_te_headers)
+    if not is_bodyless and raw_te_headers:
+        if te_tokens == ["chunked"]:
+            is_chunked = True
+            if http_resp is not None and not getattr(http_resp, "chunked", False):
+                http_resp.chunked = True
+                http_resp.chunk_left = None
+                http_resp.length = None
+        elif te_tokens == ["identity"]:
+            is_chunked = False
+        else:
             raise http.client.HTTPException(f"Unsupported Transfer-Encoding header: {raw_te_headers!r}")
     else:
-        is_chunked = te_tokens == ["chunked"]
-        if not is_bodyless and te_tokens and te_tokens not in (["chunked"], ["identity"]):
-            raise http.client.HTTPException(f"Unsupported Transfer-Encoding header: {raw_te_headers!r}")
+        is_chunked = False
 
     if not is_bodyless and not is_chunked:
         raw_cl_headers: list[str] = []
@@ -475,7 +527,7 @@ def _fetch(
 ) -> _FetchResult:
     curr_url = _encode_request_url(url)
     curr_method = method
-    opener = urllib.request.build_opener(_RawRedirectHandler())
+    opener = urllib.request.build_opener(_NormalizedHTTPHandler(), _NormalizedHTTPSHandler(), _RawRedirectHandler())
     seen_urls: set[str] = set()
 
     for hop in range(MAX_REDIRECT_HOPS + 1):
@@ -738,6 +790,7 @@ def inspect_site_url(
                     errors.append(
                         {
                             "code": "malformed_asset_url",
+                            "route": route,
                             "asset": parser.base_href,
                             "url": target_url,
                             "message": f"Malformed <base href> {parser.base_href!r}: {exc}",
@@ -757,6 +810,7 @@ def inspect_site_url(
                     errors.append(
                         {
                             "code": "malformed_asset_url",
+                            "route": route,
                             "asset": raw_asset,
                             "url": target_url,
                             "message": f"Malformed asset URL {raw_asset!r}: {exc}",
@@ -1018,6 +1072,17 @@ def inspect_site_url(
     }
 
 
+def _distinct_malformed_asset_error_count(report: dict[str, object]) -> int:
+    seen: set[tuple[str, str]] = set()
+    for err in report["errors"]:  # type: ignore[index]
+        if err.get("code") != "malformed_asset_url":
+            continue
+        doc_context = str(err["route"] if err.get("route") is not None else (err.get("url") or ""))
+        ref = str(err["asset"] if err.get("asset") is not None else (err.get("message") or ""))
+        seen.add((doc_context, ref))
+    return len(seen)
+
+
 def compare_sites(live: dict[str, object], candidate: dict[str, object]) -> dict[str, object]:
     live_routes = {r["route"]: r for r in live["routes"]}  # type: ignore[index]
     cand_routes = {r["route"]: r for r in candidate["routes"]}  # type: ignore[index]
@@ -1097,8 +1162,8 @@ def compare_sites(live: dict[str, object], candidate: dict[str, object]) -> dict
     cand_route_errs = sum(1 for r in cand_routes.values() if not r.get("ok") and not r.get("unverified_origin"))
     live_asset_errs = sum(1 for a in live["assets"] if not a.get("ok") and not a.get("unverified_origin"))  # type: ignore[index]
     cand_asset_errs = sum(1 for a in candidate["assets"] if not a.get("ok") and not a.get("unverified_origin"))  # type: ignore[index]
-    live_parse_errs = sum(1 for e in live["errors"] if e.get("code") == "malformed_asset_url")  # type: ignore[index]
-    cand_parse_errs = sum(1 for e in candidate["errors"] if e.get("code") == "malformed_asset_url")  # type: ignore[index]
+    live_parse_errs = _distinct_malformed_asset_error_count(live)
+    cand_parse_errs = _distinct_malformed_asset_error_count(candidate)
     live_non_route_errs = live_asset_errs + live_parse_errs
     cand_non_route_errs = cand_asset_errs + cand_parse_errs
     live_cov = bool(live.get("coverage_complete", True))

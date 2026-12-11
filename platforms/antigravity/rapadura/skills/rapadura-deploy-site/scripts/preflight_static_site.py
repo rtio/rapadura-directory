@@ -21,7 +21,8 @@ from urllib.parse import SplitResult, quote, unquote, urljoin, urlsplit, urlunsp
 MAX_FILES_DEFAULT = 20000
 MAX_FILE_MB_DEFAULT = 100
 MAX_TOTAL_MB_DEFAULT = 100
-INLINE_THRESHOLD_KB_DEFAULT = 512
+HOSTED_INLINE_CAP_KB = 512
+INLINE_THRESHOLD_KB_DEFAULT = HOSTED_INLINE_CAP_KB
 SECRET_SCAN_CHUNK_BYTES = 256 * 1024
 MAX_SECRET_PATTERN_CHARS = 255
 SECRET_SCAN_OVERLAP_CHARS = MAX_SECRET_PATTERN_CHARS + 64
@@ -198,6 +199,8 @@ URL_ASCII_TRIM = "".join(chr(c) for c in range(0x21))
 SRCSET_WIDTH_RE = re.compile(r"^[0-9]+w$")
 SRCSET_DENSITY_RE = re.compile(r"^(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?x$")
 SRCSET_HEIGHT_RE = re.compile(r"^[0-9]+h$")
+SPECIAL_SCHEME_PREFIX_RE = re.compile(r"^https?:", re.IGNORECASE)
+URI_SCHEME_PREFIX_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 
 GENERATOR_MARKERS: tuple[tuple[str, tuple[str, ...], str], ...] = (
     ("Vite", ("vite.config.ts", "vite.config.js", "vite.config.mjs", "vite.config.cjs", "vite.config.mts"), "dist"),
@@ -776,6 +779,16 @@ def _validate_http_authority(
     return doc_url, True, None
 
 
+def _normalize_special_scheme_slashes(raw_url: str) -> str:
+    """Normalize literal backslashes before '?' or '#' to '/' for WHATWG special-scheme URLs."""
+    cut = len(raw_url)
+    for sep in ("?", "#"):
+        idx = raw_url.find(sep)
+        if idx != -1 and idx < cut:
+            cut = idx
+    return raw_url[:cut].replace("\\", "/") + raw_url[cut:]
+
+
 def _resolve_document_base(
     base_href: str | None,
     html_rel: str,
@@ -790,6 +803,8 @@ def _resolve_document_base(
     trimmed = base_href.strip(URL_ASCII_TRIM)
     if not trimmed or "{{" in trimmed or "${" in trimmed:
         return doc_url, False, None
+    if SPECIAL_SCHEME_PREFIX_RE.match(trimmed) or not URI_SCHEME_PREFIX_RE.match(trimmed):
+        trimmed = _normalize_special_scheme_slashes(trimmed)
     try:
         parts = urlsplit(trimmed)
     except ValueError as exc:
@@ -1499,7 +1514,8 @@ def audit_site(
                 issue.line = item.line
                 errors.append(issue)
 
-    inline_limit_bytes = inline_threshold_kb * 1024
+    effective_inline_kb = max(0, min(inline_threshold_kb, HOSTED_INLINE_CAP_KB))
+    inline_limit_bytes = effective_inline_kb * 1024
     if not site_dir_is_utf8:
         transport: dict[str, object] = {
             "mode": "unavailable",
@@ -1515,7 +1531,13 @@ def audit_site(
         }
     else:
         encoded_inline_bytes: int | None = None
-        if all_valid_utf8_names and total_bytes <= inline_limit_bytes and file_count <= 50 and binary_count == 0:
+        estimation_attempted = (
+            all_valid_utf8_names
+            and total_bytes <= inline_limit_bytes
+            and file_count <= 50
+            and binary_count == 0
+        )
+        if estimation_attempted:
             encoded_inline_bytes = _estimate_inline_mcp_request_bytes(site_dir, sorted(exact_files))
         if (
             total_bytes > inline_limit_bytes
@@ -1527,10 +1549,10 @@ def audit_site(
         ):
             reasons: list[str] = []
             if total_bytes > inline_limit_bytes:
-                reasons.append(f"total size {total_bytes / 1024:.1f} KiB > {inline_threshold_kb} KiB")
-            elif encoded_inline_bytes is not None and encoded_inline_bytes > inline_limit_bytes:
-                reasons.append(f"encoded MCP payload {encoded_inline_bytes / 1024:.1f} KiB > {inline_threshold_kb} KiB")
-            elif encoded_inline_bytes is None and all_valid_utf8_names:
+                reasons.append(f"total size {total_bytes / 1024:.1f} KiB > {effective_inline_kb} KiB")
+            elif estimation_attempted and encoded_inline_bytes is not None and encoded_inline_bytes > inline_limit_bytes:
+                reasons.append(f"encoded MCP payload {encoded_inline_bytes / 1024:.1f} KiB > {effective_inline_kb} KiB")
+            elif estimation_attempted and encoded_inline_bytes is None:
                 reasons.append("could not encode files as inline UTF-8 JSON payload")
             if not all_valid_utf8_names:
                 reasons.append("non-UTF-8 filename(s) present")
@@ -1538,18 +1560,20 @@ def audit_site(
                 reasons.append(f"{file_count} files > 50")
             if binary_count > 0:
                 reasons.append(f"{binary_count} binary or non-UTF-8 asset(s)")
-            publish_cmd = f"rapadura publish {shlex.quote(site_dir_raw)} --site <slug> --json"
+            publish_cmd = f'rapadura publish {shlex.quote(site_dir_raw)} --site "${{SITE_SLUG:?set SITE_SLUG}}" --json'
+            command_env_hint = "Set SITE_SLUG to your target site slug (for example: SITE_SLUG=my-site) before running command."
             transport = {
                 "mode": "cli_or_stdio",
                 "reason": "; ".join(reasons),
                 "command": publish_cmd,
+                "command_env_hint": command_env_hint,
             }
             warnings.append(
                 AuditIssue(
                     code="prefer_cli_or_stdio_transport",
                     message=(
-                        f"Prefer CLI (`{publish_cmd}`) or local `rapadura mcp` stdio "
-                        f"with `path` over inline hosted `/mcp` `files` ({transport['reason']})"
+                        f"Prefer CLI (set SITE_SLUG first, e.g. `SITE_SLUG=my-site`, then run `{publish_cmd}`) "
+                        f"or local `rapadura mcp` stdio with `path` over inline hosted `/mcp` `files` ({transport['reason']})"
                     ),
                 )
             )
@@ -1558,7 +1582,7 @@ def audit_site(
                 "mode": "hosted_inline_ok",
                 "reason": (
                     f"{file_count} text files totaling {total_bytes} bytes "
-                    f"({encoded_inline_bytes} bytes JSON-RPC inline) fit cleanly within {inline_threshold_kb} KiB"
+                    f"({encoded_inline_bytes} bytes JSON-RPC inline) fit cleanly within {effective_inline_kb} KiB"
                 ),
             }
 
@@ -1622,7 +1646,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-files", type=int, default=MAX_FILES_DEFAULT)
     parser.add_argument("--max-file-mb", type=int, default=MAX_FILE_MB_DEFAULT)
     parser.add_argument("--max-total-mb", type=int, default=MAX_TOTAL_MB_DEFAULT)
-    parser.add_argument("--inline-threshold-kb", type=int, default=INLINE_THRESHOLD_KB_DEFAULT)
+    parser.add_argument(
+        "--inline-threshold-kb",
+        type=int,
+        default=INLINE_THRESHOLD_KB_DEFAULT,
+        help=f"Inline hosted MCP size threshold in KiB (capped at {HOSTED_INLINE_CAP_KB} KiB)",
+    )
     args = parser.parse_args(argv)
 
     raw_input = Path(args.directory)
