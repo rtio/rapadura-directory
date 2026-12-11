@@ -6,7 +6,7 @@ Status: **Submitted / PR open (`xai-org/plugin-marketplace#2516`)** — pinned t
 
 1. **Grok Build & Grok Bot (`xai-org/plugin-marketplace`):**
    - Marketplace index: [`.grok-plugin/marketplace.json`](../../.grok-plugin/marketplace.json)
-   - Native plugin: [`platforms/grok/rapadura/`](rapadura/README.md) (`.grok-plugin/plugin.json`, `.mcp.json`, `assets/logo.svg`, `skills/rapadura-sites/`, `skills/rapadura-pages/`)
+   - Native plugin: [`platforms/grok/rapadura/`](rapadura/README.md) (`.grok-plugin/plugin.json`, `.mcp.json`, `assets/logo.svg`, `skills/rapadura-sites/`, and the 3 static-site workflow skills)
    - Pre-built PR catalog snippet: [`platforms/grok/xai-marketplace-entry.json`](xai-marketplace-entry.json)
 2. **Grok Consumer Connectors (`grok.com/connectors`, BYOMCP):**
    - Custom MCP URL: `https://agents.rapadura.net/mcp/pages` (OAuth 2.1 + DCR, `pages` scope)

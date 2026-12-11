@@ -73,18 +73,19 @@ def generate(catalog: Catalog, root: Path) -> dict[Path, bytes]:
     )
 
     outputs[plugin_dir / "assets" / "icon.png"] = catalog.asset_bytes("512", root)
-    copy_skill_into(outputs, catalog, root, plugin_dir / "skills" / mcp_svc["skill"], mcp_svc["skill"])
-    copy_skill_into(outputs, catalog, root, plugin_dir / "skills" / pages_svc["skill"], pages_svc["skill"])
+    for skill_name in [mcp_svc["skill"], *mcp_svc.get("workflowSkills", [])]:
+        copy_skill_into(outputs, catalog, root, plugin_dir / "skills" / skill_name, skill_name)
 
     outputs[plugin_dir / "rules" / "rapadura.mdc"] = (
         "---\n"
-        "description: Rapadura static hosting & pages safety and idempotency rules\n"
+        "description: Rapadura static hosting safety, preflight, and idempotency rules\n"
         "alwaysApply: false\n"
         "---\n\n"
         "- Static hotsites on Rapadura serve static files only (HTML, CSS, JS, images, fonts, PDFs, JSON, `_redirects`). "
         "Never include `.env`, SSH keys, `wp-config.php`, or `.php`/server scripts in uploads.\n"
+        "- Run `preflight_static_site.py` from `rapadura-deploy-site` before publishing to catch broken links, case mismatches, and invalid `_redirects` rules.\n"
         "- Always confirm with the user before `publish_site`, `create_site`, `rollback_site`, `delete_site`, "
-        "`request_domain`, `remove_domain`, `reserve_page`, or `publish_page`. Published pages are public.\n"
+        "`request_domain`, or `remove_domain`. Published hotsites are public.\n"
         "- Reuse the same `request_key` only when retrying an identical uncertain write; inspect `get_operation` "
         "before declaring completion (`queued`/`running`/`held` are not live).\n"
     ).encode("utf-8")
@@ -92,7 +93,7 @@ def generate(catalog: Catalog, root: Path) -> dict[Path, bytes]:
     outputs[plugin_dir / "README.md"] = (
         "# Rapadura for Cursor\n\n"
         f"Connects Cursor to `{mcp_url}` over Streamable HTTP with OAuth 2.1 + Dynamic Client Registration "
-        "and bundles both Rapadura Agent Skills plus safety rules.\n\n"
+        "and bundles `rapadura-sites`, static-site deploy/redirects/rollback workflow skills, and safety rules.\n\n"
         "## Local testing\n\n"
         "```bash\n"
         "mkdir -p ~/.cursor/plugins/local\n"

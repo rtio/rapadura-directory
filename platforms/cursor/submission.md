@@ -9,7 +9,7 @@ Status: **Submitted / In review with Cursor** (publisher application submitted `
   - `.cursor-plugin/plugin.json` (validates against Cursor `schemas/plugin.schema.json` with `additionalProperties: false`)
   - `mcp.json` pointing to `https://agents.rapadura.net/mcp` (Streamable HTTP, OAuth 2.1 + PKCE `S256` + DCR)
   - `rules/rapadura.mdc` (static-only & mutation confirmation guardrails)
-  - `skills/rapadura-sites/` and `skills/rapadura-pages/`
+  - `skills/rapadura-sites/`, `skills/rapadura-deploy-site/`, `skills/rapadura-redirects-and-domains/`, and `skills/rapadura-debug-and-rollback/`
   - `assets/icon.png` (`512×512` PNG)
 - One-click MCP install links (`cursor://` & `https://cursor.com/install-mcp`): [deeplinks.md](deeplinks.md)
 - Release archive built by `tools/build_packages.py`: `rapadura-cursor-vX.Y.Z.zip`

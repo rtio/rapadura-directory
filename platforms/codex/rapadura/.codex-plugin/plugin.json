@@ -3,7 +3,7 @@
   "name": "rapadura",
   "display_name": "Rapadura",
   "description": "Publish, inspect, roll back, and manage static hotsites, custom domains, and versions on Rapadura.",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "author": "Rapadura Network",
   "extensions": {
     "com.openai": {

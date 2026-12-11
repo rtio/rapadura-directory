@@ -69,6 +69,8 @@ class Catalog:
         files: dict[Path, bytes] = {}
         for path in sorted(base.rglob("*")):
             if path.is_file() and not path.is_symlink():
+                if "__pycache__" in path.parts or path.suffix in {".pyc", ".pyo"} or path.name == ".DS_Store":
+                    continue
                 files[path.relative_to(base)] = path.read_bytes()
         return files
 

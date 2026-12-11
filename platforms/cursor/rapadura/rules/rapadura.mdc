@@ -1,8 +1,9 @@
 ---
-description: Rapadura static hosting & pages safety and idempotency rules
+description: Rapadura static hosting safety, preflight, and idempotency rules
 alwaysApply: false
 ---
 
 - Static hotsites on Rapadura serve static files only (HTML, CSS, JS, images, fonts, PDFs, JSON, `_redirects`). Never include `.env`, SSH keys, `wp-config.php`, or `.php`/server scripts in uploads.
-- Always confirm with the user before `publish_site`, `create_site`, `rollback_site`, `delete_site`, `request_domain`, `remove_domain`, `reserve_page`, or `publish_page`. Published pages are public.
+- Run `preflight_static_site.py` from `rapadura-deploy-site` before publishing to catch broken links, case mismatches, and invalid `_redirects` rules.
+- Always confirm with the user before `publish_site`, `create_site`, `rollback_site`, `delete_site`, `request_domain`, or `remove_domain`. Published hotsites are public.
 - Reuse the same `request_key` only when retrying an identical uncertain write; inspect `get_operation` before declaring completion (`queued`/`running`/`held` are not live).

@@ -10,7 +10,7 @@ Status:
 - Native Codex plugin package: [`platforms/codex/rapadura/`](rapadura/README.md)
   - `.codex-plugin/plugin.json` (`schema_version: v1`, `extensions.com.openai`)
   - `.mcp.json` pointing to `https://agents.rapadura.net/mcp` (20 member tools, `mcp` scope)
-  - `skills/rapadura-sites/` and `skills/rapadura-pages/`
+  - `skills/rapadura-sites/`, `skills/rapadura-deploy-site/`, `skills/rapadura-redirects-and-domains/`, and `skills/rapadura-debug-and-rollback/`
   - `assets/icon.png` (`512×512` PNG)
 - Consumer/universal ChatGPT & Codex ZIP builder (`/mcp/pages` + interactive UI cards): [`../../chatgpt/`](../../chatgpt/README.md)
 

@@ -1,6 +1,6 @@
 # Rapadura Sites for Claude Code
 
-Connects Claude Code to `https://agents.rapadura.net/mcp` (`mcp` OAuth scope) for full static hotsite management: site creation, inline file publishing, version history, rollbacks, custom domain requests, dry-run plans, and operation tracking.
+Connects Claude Code to `https://agents.rapadura.net/mcp` (`mcp` OAuth scope) for full static hotsite management: preflight site audits, site creation, inline/CLI publishing, `_redirects`/SPA & custom domain verification, version history, rollbacks, dry-run plans, and operation tracking.
 
 For interactive web/desktop cards (`ui://rapadura/*`) scoped strictly to `pages`, install the sibling `rapadura@rapadura` plugin.
 

@@ -1,8 +1,8 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "rapadura",
-  "version": "0.1.5",
-  "description": "Publish, inspect, roll back, and manage static hotsites, custom domains, and versions on Rapadura.",
+  "version": "0.1.6",
+  "description": "Pre-publish static site audits, _redirects/SPA & custom domain verification, and version-diff rollback workflows for Rapadura Network (/mcp).",
   "author": {
     "name": "Rapadura Network",
     "email": "r@rapadura.net",
@@ -18,6 +18,9 @@
     "publishing",
     "mcp",
     "copilot",
-    "vscode"
+    "vscode",
+    "static-sites",
+    "redirects",
+    "preflight"
   ]
 }

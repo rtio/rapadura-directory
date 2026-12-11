@@ -3,7 +3,7 @@
   "name": "net.rapadura/mcp",
   "title": "Rapadura Static Hosting & Sites",
   "description": "Publish, inspect, roll back, and manage static hotsites, custom domains, and versions on Rapadura.",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "websiteUrl": "https://rapadura.net",
   "repository": {
     "url": "https://github.com/rtio/rapadura-directory",
