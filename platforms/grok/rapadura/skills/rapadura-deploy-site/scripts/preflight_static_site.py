@@ -29,6 +29,8 @@ SECRET_SCAN_CHUNK_BYTES = 256 * 1024
 MAX_SECRET_PATTERN_CHARS = 255
 SECRET_SCAN_OVERLAP_CHARS = MAX_SECRET_PATTERN_CHARS + 64
 MAX_HTML_SCAN_BYTES = 5 * 1024 * 1024
+MAX_PUNYCODE_LABEL_CHARS = 128
+MAX_PUNYCODE_HOST_CHARS = 512
 SYNTHETIC_SITE_ORIGIN = "https://site.invalid"
 
 TEXT_SECRET_SCAN_EXTENSIONS = {
@@ -888,9 +890,11 @@ def _validate_ace_label(label: str) -> str:
     """Validate a lowercased `xn--` ACE label against RFC 3492 + core UTS #46 rules.
 
     Returns "invalid" when provably rejected by browser UTS #46 / RFC 3492 ToASCII,
-    or "unvalidated" when structurally valid Punycode decodes to non-ASCII text that
-    still requires browser UTS #46 Bidi/Joiner/table validation.
+    or "unvalidated" when structurally valid Punycode (or an over-limit label) still
+    requires browser UTS #46 Bidi/Joiner/table validation.
     """
+    if len(label) > MAX_PUNYCODE_LABEL_CHARS:
+        return "unvalidated"
     payload = label[4:]
     if not payload or payload.endswith("-"):
         return "invalid"
@@ -902,8 +906,12 @@ def _validate_ace_label(label: str) -> str:
         return "invalid"
     if "." in decoded or _normalize_domain_host(decoded) != decoded:
         return "invalid"
+    if unicodedata.category(decoded[0]).startswith("M"):
+        return "invalid"
     if unicodedata.normalize("NFC", decoded) != decoded:
         return "invalid"
+    if len(decoded) > MAX_PUNYCODE_LABEL_CHARS:
+        return "unvalidated"
     try:
         reencoded = codecs.encode(decoded, "punycode").decode("ascii").lower()
     except (UnicodeError, ValueError):
@@ -964,30 +972,47 @@ def _validate_http_authority(
                 message=f"<base href> points to local host ({base_href!r}), which will fail in production",
             )
         return doc_url, True, None
-    has_unvalidated_ace = False
-    for label in lowered_host.split("."):
-        if label.startswith("xn--"):
-            ace_status = _validate_ace_label(label)
-            if ace_status == "invalid":
+    if not decoded_host.isascii():
+        has_unvalidated_ace = False
+        punycode_work_chars = 0
+        for label in lowered_host.split("."):
+            if not label:
+                continue
+            if label.startswith("xn--"):
+                if len(label) > MAX_PUNYCODE_LABEL_CHARS or punycode_work_chars + len(label) > MAX_PUNYCODE_HOST_CHARS:
+                    has_unvalidated_ace = True
+                    continue
+                punycode_work_chars += len(label)
+                ace_status = _validate_ace_label(label)
+                if ace_status == "invalid":
+                    return (
+                        doc_url,
+                        False,
+                        AuditIssue(code="malformed_url", message=f"Malformed <base href> {base_href!r}: invalid Punycode host label"),
+                    )
+                has_unvalidated_ace = True
+            elif unicodedata.category(label[0]).startswith("M"):
                 return (
                     doc_url,
                     False,
-                    AuditIssue(code="malformed_url", message=f"Malformed <base href> {base_href!r}: invalid Punycode host label"),
+                    AuditIssue(
+                        code="malformed_url",
+                        message=f"Malformed <base href> {base_href!r}: invalid leading combining mark in host label",
+                    ),
                 )
-            has_unvalidated_ace = True
-    if not lowered_host.isascii() or has_unvalidated_ace:
-        return (
-            doc_url,
-            True,
-            AuditIssue(
-                code="unvalidated_idn_base_host",
-                message=(
-                    f"Cannot validate non-ASCII or Punycode <base href> host {decoded_host!r} without browser UTS #46 "
-                    "non-transitional IDNA tables; dependent relative link checks under this base are incomplete"
-                    "—verify host validity and relative URLs in a browser before deploying"
+        if not lowered_host.isascii() or has_unvalidated_ace:
+            return (
+                doc_url,
+                True,
+                AuditIssue(
+                    code="unvalidated_idn_base_host",
+                    message=(
+                        f"Cannot validate non-ASCII or Punycode <base href> host {decoded_host!r} without browser UTS #46 "
+                        "non-transitional IDNA tables; dependent relative link checks under this base are incomplete"
+                        "—verify host validity and relative URLs in a browser before deploying"
+                    ),
                 ),
-            ),
-        )
+            )
     if lowered_host in LOCALHOST_HOSTS or lowered_host == "localhost.":
         return doc_url, True, AuditIssue(
             code="localhost_reference",

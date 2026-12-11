@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import codecs
 from contextlib import redirect_stdout
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -1066,7 +1067,11 @@ class PreflightScriptTests(unittest.TestCase):
                 "https://café.1../assets/",
                 "https://café.0xzz/assets/",
                 "https://ＸＮ－－ｃａｆ－ｄｍａ.example/assets/",
-                "https://xn--caf-dma.example/assets/",
+                "https://café.xn--9ca.example/assets/",
+                "https://a\u0307.example/assets/",
+                f"https://café.xn--9c{'a' * 1024}.example/assets/",
+                f"https://café.xn--{codecs.encode(''.join(chr(0x4e00 + i) for i in range(200)), 'punycode').decode('ascii')}.example/assets/",
+                f"https://café.{'xn--caf-dma.' * 60}example/assets/",
             ):
                 (tab_auth / "index.html").write_text(
                     f'<!doctype html><base href="{idn_base}"><script src="app.js"></script>',
@@ -1122,14 +1127,16 @@ class PreflightScriptTests(unittest.TestCase):
                 "https://２５６．１．１．１/",
                 "https://a\u2024b.example/",
                 "https://ｘｎ－－/",
-                "https://xn--/",
-                "https://%78n--/",
                 "https://x\u200bn--/",
                 "https://ｘｎ－－a/",
                 "https://ｘｎ－－abc-/",
                 "https://ｘｎ－－9999999999/",
                 "https://café.xn--/",
                 "https://xn--café.example/",
+                "https://café.xn--a-8bb.example/",
+                "https://\u0307a.example/",
+                "https://\u200b\u0307a.example/",
+                "https://xn--127.0.0.1/",
                 "https://café.1/",
                 "https://café.１/",
                 "https://café.1./",
@@ -1153,6 +1160,10 @@ class PreflightScriptTests(unittest.TestCase):
                 "https://1.2.3.0x10/assets/",
                 "https://127.0.0.1.example/assets/",
                 "https://ｅｘａｍｐｌｅ.com/assets/",
+                "https://xn--/",
+                "https://%78n--/",
+                "https://xn--caf-dma.example/assets/",
+                "https://xn--a-8bb.example/assets/",
             ):
                 (tab_auth / "index.html").write_text(
                     f'<!doctype html><base href="{public_ipv4_or_domain_base}"><script src="app.js"></script>',
