@@ -1073,6 +1073,8 @@ class PreflightScriptTests(unittest.TestCase):
                 f"https://café.xn--{codecs.encode(''.join(chr(0x4e00 + i) for i in range(200)), 'punycode').decode('ascii')}.example/assets/",
                 f"https://café.{'xn--caf-dma.' * 60}example/assets/",
                 f"https://café.{'xn--9caa.' * 64}example/assets/",
+                f"https://café.xn--9c%F0%9C%B3%96{'a' * 122}.example/assets/",
+                "https://café.xn---9ca.example/assets/",
             ):
                 (tab_auth / "index.html").write_text(
                     f'<!doctype html><base href="{idn_base}"><script src="app.js"></script>',
@@ -1150,6 +1152,11 @@ class PreflightScriptTests(unittest.TestCase):
                 f"https://café.{'xn--9caa.' * 64}xn--.example/",
                 f"https://café.xn--{'a' * 200}-.example/",
                 f"https://café.xn--{'a' * 200}_.example/",
+                f"https://café.{'xn--9caa.' * 64}xn--9.example/",
+                "https://café.xn--9.example/",
+                "https://café.xn----9ca.example/",
+                "https://café.xn--e-xbb.example/",
+                f"https://café.xn--9c%F0%9C%B3%96{'a' * 122}9.example/",
             ):
                 (tab_auth / "index.html").write_text(
                     f'<!doctype html><base href="{bad_host_base}"><script src="app.js"></script>',

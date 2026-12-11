@@ -29,8 +29,7 @@ SECRET_SCAN_CHUNK_BYTES = 256 * 1024
 MAX_SECRET_PATTERN_CHARS = 255
 SECRET_SCAN_OVERLAP_CHARS = MAX_SECRET_PATTERN_CHARS + 64
 MAX_HTML_SCAN_BYTES = 5 * 1024 * 1024
-MAX_PUNYCODE_LABEL_CHARS = 128
-MAX_PUNYCODE_HOST_CHARS = 512
+MAX_PUNYCODE_NFC_PAYLOAD_CHARS = 128
 SYNTHETIC_SITE_ORIGIN = "https://site.invalid"
 
 TEXT_SECRET_SCAN_EXTENSIONS = {
@@ -886,47 +885,105 @@ def _normalize_domain_host(decoded_host: str) -> str | None:
     return normalized if normalized else None
 
 
-def _has_invalid_basic_ace_syntax(label: str) -> bool:
-    """O(N) RFC 3492 syntax checks that reject invalid `xn--` labels before codec budget caps."""
-    payload = label[4:]
-    if not payload or payload.endswith("-") or not payload.isascii():
+def _is_invalid_decoded_ace_cp(cp: int) -> bool:
+    """Return True when a non-ASCII code point decoded from Punycode is disallowed in an A-label."""
+    if 0xD800 <= cp <= 0xDFFF:
         return True
-    ext_part = payload.rpartition("-")[2]
-    return not all(("a" <= ch <= "z") or ("0" <= ch <= "9") for ch in ext_part)
+    if cp == 0xFFFD or (0xFDD0 <= cp <= 0xFDEF) or ((cp & 0xFFFF) in (0xFFFE, 0xFFFF)):
+        return True
+    if cp in UTS46_DISALLOWED_BIDI_CONTROLS or _is_uts46_ignored(cp):
+        return True
+    ch = chr(cp)
+    if ch in IDNA_LABEL_DOTS:
+        return True
+    if unicodedata.category(ch) in ("Cc", "Co", "Cs", "Zl", "Zp", "Zs"):
+        return True
+    return unicodedata.normalize("NFKC", ch) != ch
 
 
 def _validate_ace_label(label: str) -> str:
-    """Validate a lowercased `xn--` ACE label against RFC 3492 + core UTS #46 rules.
+    """Validate a lowercased `xn--` ACE label in O(N) time against RFC 3492 + core UTS #46 rules.
 
     Returns "invalid" when provably rejected by browser UTS #46 / RFC 3492 ToASCII,
-    or "unvalidated" when structurally valid Punycode (or an over-limit label) still
-    requires browser UTS #46 Bidi/Joiner/table validation.
+    or "unvalidated" when structurally valid Punycode (or a label containing code points
+    unassigned in local Python Unicode tables) still requires browser UTS #46 validation.
     """
-    if _has_invalid_basic_ace_syntax(label):
-        return "invalid"
-    if len(label) > MAX_PUNYCODE_LABEL_CHARS:
-        return "unvalidated"
     payload = label[4:]
-    try:
-        decoded = codecs.decode(payload.encode("ascii"), "punycode")
-    except (UnicodeError, ValueError):
+    if not payload or payload.endswith("-") or ("0" <= payload[-1] <= "9"):
         return "invalid"
-    if not decoded or decoded.isascii():
-        return "invalid"
-    if "." in decoded or _normalize_domain_host(decoded) != decoded:
-        return "invalid"
-    if unicodedata.category(decoded[0]).startswith("M"):
-        return "invalid"
-    if unicodedata.normalize("NFC", decoded) != decoded:
-        return "invalid"
-    if len(decoded) > MAX_PUNYCODE_LABEL_CHARS:
+    if not payload.isascii():
+        # Code points with category "Cn" (unassigned in older local Python Unicode tables,
+        # e.g. U+1CCD6 in Python 3.9) may map to ASCII in newer browsers; only reject when
+        # an assigned local non-ASCII character remains in the ACE payload.
+        if any(ord(ch) >= 0x80 and unicodedata.category(ch) != "Cn" for ch in payload):
+            return "invalid"
         return "unvalidated"
-    try:
-        reencoded = codecs.encode(decoded, "punycode").decode("ascii").lower()
-    except (UnicodeError, ValueError):
+    basic, _, ext = payload.rpartition("-")
+    if not ext:
         return "invalid"
-    if reencoded != payload:
+    out_len = len(basic)
+    leading_cp = ord(basic[0]) if basic else None
+    chars: list[str] | None = list(basic) if len(payload) <= MAX_PUNYCODE_NFC_PAYLOAD_CHARS else None
+    n = 128
+    i = 0
+    bias = 72
+    idx = 0
+    ext_len = len(ext)
+    prev_checked_n = -1
+    while idx < ext_len:
+        oldi = i
+        w = 1
+        k = 36
+        max_i = (0x10FFFF - n + 1) * (out_len + 1) - 1
+        while True:
+            if idx >= ext_len:
+                return "invalid"
+            ch = ext[idx]
+            idx += 1
+            if "a" <= ch <= "z":
+                digit = ord(ch) - 97
+            elif "0" <= ch <= "9":
+                digit = ord(ch) - 22
+            else:
+                return "invalid"
+            if digit > (max_i - i) // w:
+                return "invalid"
+            i += digit * w
+            if k <= bias:
+                t = 1
+            elif k >= bias + 26:
+                t = 26
+            else:
+                t = k - bias
+            if digit < t:
+                break
+            w *= 36 - t
+            k += 36
+        out_len += 1
+        delta = (i - oldi) // 700 if oldi == 0 else (i - oldi) >> 1
+        delta += delta // out_len
+        bk = 0
+        while delta > 455:
+            delta //= 35
+            bk += 36
+        bias = bk + (36 * delta) // (delta + 38)
+        n += i // out_len
+        i %= out_len
+        if n != prev_checked_n:
+            if _is_invalid_decoded_ace_cp(n):
+                return "invalid"
+            prev_checked_n = n
+        if i == 0:
+            leading_cp = n
+        if chars is not None:
+            chars.insert(i, chr(n))
+        i += 1
+    if leading_cp is not None and unicodedata.category(chr(leading_cp)).startswith("M"):
         return "invalid"
+    if chars is not None:
+        decoded = "".join(chars)
+        if unicodedata.normalize("NFC", decoded) != decoded:
+            return "invalid"
     return "unvalidated"
 
 
@@ -984,23 +1041,11 @@ def _validate_http_authority(
         return doc_url, True, None
     if not decoded_host.isascii():
         has_unvalidated_ace = False
-        punycode_work_chars = 0
         for label in lowered_host.split("."):
             if not label:
                 continue
             if label.startswith("xn--"):
-                if _has_invalid_basic_ace_syntax(label):
-                    return (
-                        doc_url,
-                        False,
-                        AuditIssue(code="malformed_url", message=f"Malformed <base href> {base_href!r}: invalid Punycode host label"),
-                    )
-                if len(label) > MAX_PUNYCODE_LABEL_CHARS or punycode_work_chars + len(label) > MAX_PUNYCODE_HOST_CHARS:
-                    has_unvalidated_ace = True
-                    continue
-                punycode_work_chars += len(label)
-                ace_status = _validate_ace_label(label)
-                if ace_status == "invalid":
+                if _validate_ace_label(label) == "invalid":
                     return (
                         doc_url,
                         False,
