@@ -10,6 +10,8 @@ import json
 import os
 from pathlib import Path
 import shlex
+import stat
+import subprocess
 import sys
 import tempfile
 import threading
@@ -287,6 +289,137 @@ class PreflightScriptTests(unittest.TestCase):
                 sym_payload = json.loads(sym_buf.getvalue())
                 self.assertIn("symlink_forbidden", {e["code"] for e in sym_payload["errors"]})
 
+    def test_preflight_round3_base_fragments_walk_errors_fifo_oversized_deferred_and_link_parent(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            # 1. Empty first <base href=""> wins over later <base href="/assets/">;
+            #    docs/page.html with <base href=".."> and /docs/.. resolve to root;
+            #    fragment-only link with <base href="/missing.html"> checks missing.html.
+            site = root / "base_site"
+            (site / "assets").mkdir(parents=True)
+            (site / "docs").mkdir(parents=True)
+            (site / "index.html").write_text(
+                '<!doctype html><base href=""><base href="/assets/"><script src="root.js"></script><a href="#top">Top</a>',
+                encoding="utf-8",
+            )
+            (site / "root.js").write_text("console.log('root');", encoding="utf-8")
+            (site / "docs" / "dotdot.html").write_text(
+                '<!doctype html><base href=".."><script src="root.js"></script>',
+                encoding="utf-8",
+            )
+            (site / "docs" / "rootdotdot.html").write_text(
+                '<!doctype html><base href="/docs/.."><script src="root.js"></script>',
+                encoding="utf-8",
+            )
+            base_ok = preflight.audit_site(site)
+            self.assertTrue(base_ok["ok"], base_ok)
+
+            (site / "docs" / "frag.html").write_text(
+                '<!doctype html><base href="/missing.html"><a href="#sec">Jump</a>',
+                encoding="utf-8",
+            )
+            base_frag = preflight.audit_site(site)
+            self.assertFalse(base_frag["ok"])
+            self.assertEqual(
+                [(e["path"], e["code"]) for e in base_frag["errors"]],
+                [("docs/frag.html", "broken_local_reference")],
+            )
+
+            # 2. Symlink root stops immediately without walking target contents.
+            sym_root = root / "sym_site"
+            os.symlink(site, sym_root)
+            sym_rep = preflight.audit_site(sym_root)
+            self.assertFalse(sym_rep["ok"])
+            self.assertEqual(sym_rep["summary"]["file_count"], 0)
+            self.assertEqual([e["code"] for e in sym_rep["errors"]], ["symlink_forbidden"])
+
+            # 3. Path ending with '/..' through a symlinked child audits the OS-resolved parent ('project'), not cwd.
+            project = root / "project"
+            dist = project / "dist"
+            dist.mkdir(parents=True)
+            (project / "index.html").write_text("<h1>Project Root</h1>", encoding="utf-8")
+            (dist / "index.html").write_text("<h1>Dist</h1>", encoding="utf-8")
+            parent_link = root / "dist_sym_for_parent"
+            os.symlink(dist, parent_link)
+            p_buf = io.StringIO()
+            with redirect_stdout(p_buf):
+                p_rc = preflight.main([f"{parent_link}/..", "--json"])
+            self.assertEqual(p_rc, 0, p_buf.getvalue())
+            self.assertEqual(Path(json.loads(p_buf.getvalue())["site_dir"]).resolve(), project.resolve())
+
+            # 4. Walk errors (unreadable subdirectory) must fail preflight via onerror.
+            walk_site = root / "walk_site"
+            walk_site.mkdir()
+            (walk_site / "index.html").write_text("<h1>OK</h1>", encoding="utf-8")
+
+            def _walk_with_perm_err(top, topdown=True, onerror=None, followlinks=False):
+                if onerror is not None:
+                    onerror(PermissionError(13, "Permission denied", str(walk_site / "secret_dir")))
+                yield str(walk_site), [], ["index.html"]
+
+            with mock.patch.object(preflight.os, "walk", side_effect=_walk_with_perm_err):
+                walk_rep = preflight.audit_site(walk_site)
+            self.assertFalse(walk_rep["ok"])
+            self.assertIn("unreadable_directory", {e["code"] for e in walk_rep["errors"]})
+
+            # 5. Non-regular files (FIFO) are rejected via lstat before ever opening them.
+            fifo_site = root / "fifo_site"
+            fifo_site.mkdir()
+            (fifo_site / "index.html").write_text("<h1>OK</h1>", encoding="utf-8")
+            fifo_path = fifo_site / "pipe.js"
+            fifo_path.write_text("", encoding="utf-8")
+            real_lstat = os.lstat
+
+            def _fake_lstat(p, *args, **kwargs):
+                st = real_lstat(p, *args, **kwargs)
+                if Path(p) == fifo_path:
+                    return os.stat_result((stat.S_IFIFO | 0o600, *st[1:]))
+                return st
+
+            with (
+                mock.patch.object(preflight.os, "lstat", side_effect=_fake_lstat),
+                mock.patch.object(preflight, "_scan_file_secrets", wraps=preflight._scan_file_secrets) as scan_spy,
+            ):
+                fifo_rep = preflight.audit_site(fifo_site)
+            self.assertFalse(fifo_rep["ok"])
+            self.assertIn("non_regular_file_forbidden", {e["code"] for e in fifo_rep["errors"]})
+            scanned_rels = [call.args[1] for call in scan_spy.call_args_list]
+            self.assertNotIn("pipe.js", scanned_rels)
+
+            # 6. Oversized rejected files are not scanned or read after failing size check.
+            big_site = root / "big_site"
+            big_site.mkdir()
+            (big_site / "index.html").write_text("<h1>Big</h1>", encoding="utf-8")
+            (big_site / "_redirects").write_text("/old /new 301\n", encoding="utf-8")
+            with mock.patch.object(preflight, "_scan_file_secrets") as mock_scan:
+                big_rep = preflight.audit_site(big_site, max_file_mb=0)
+            self.assertFalse(big_rep["ok"])
+            mock_scan.assert_not_called()
+            self.assertTrue(all(e["code"] == "file_too_large" for e in big_rep["errors"]))
+
+            # 7. Max-width GitHub token deferred at chunk 2 edge is preserved if valid and skipped if extended by '_'.
+            long_pat = "github_" + "pat_" + ("a" * 244)
+            assert len(long_pat) == 255
+            edge_pad = "x" * (2 * preflight.SECRET_SCAN_CHUNK_BYTES - len(long_pat) - 1)
+            pat_valid = root / "pat_valid.js"
+            pat_valid.write_text(edge_pad + ";" + long_pat + ";" + ("z" * 1024), encoding="utf-8")
+            pat_errs: list = []
+            preflight._scan_file_secrets(pat_valid, "pat_valid.js", ".js", pat_errs, [])
+            self.assertEqual([e.code for e in pat_errs], ["secret_detected"])
+
+            pat_id = root / "pat_ident.js"
+            pat_id.write_text(edge_pad + ";" + long_pat[:100] + "_not_secret" + ("z" * 1024), encoding="utf-8")
+            pat_id_errs: list = []
+            preflight._scan_file_secrets(pat_id, "pat_ident.js", ".js", pat_id_errs, [])
+            self.assertEqual(pat_id_errs, [])
+
+            # 8. Query-bearing redirect self-loop & cycle detection in preflight parser.
+            q_redirects = preflight.parse_redirects_text("/a /a?x=1 302\n/b /c?y=2 302\n/c /b 302\n")
+            q_codes = {e.code for e in q_redirects.errors}
+            self.assertIn("redirect_self_loop", q_codes)
+            self.assertIn("redirect_cycle", q_codes)
+
 
 class RedirectsAndLiveTests(unittest.TestCase):
     def test_redirects_validation_and_live_probing(self) -> None:
@@ -407,6 +540,114 @@ class RedirectsAndLiveTests(unittest.TestCase):
             no_loc = redirects_dns.check_custom_domain("www.example.com", expected_ip="192.0.2.10", verify_token="abc")
             self.assertTrue(no_loc["tls_ok"])
             self.assertIn("https_redirect_missing_location", {e["code"] for e in no_loc["errors"]})
+
+    def test_redirects_and_dns_round3_hardening(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            site = Path(tmp)
+            (site / "index.html").write_text("<h1>SPA</h1>", encoding="utf-8")
+            r_file = site / "_redirects"
+            r_file.write_text("/a /a?x=1 302\n/b /c?y=2 302\n/c /b 302\n", encoding="utf-8")
+            val = redirects_dns.validate_redirects_file(r_file, site_dir=site)
+            codes = {e.code for e in val.errors}
+            self.assertIn("redirect_self_loop", codes)
+            self.assertIn("redirect_cycle", codes)
+
+            # os.walk permission failure propagates into unreadable_site_dir.
+            def _walk_err(top, topdown=True, onerror=None, followlinks=False):
+                if onerror is not None:
+                    onerror(PermissionError(13, "denied", str(site / "secret")))
+                yield str(site), [], ["index.html"]
+
+            with mock.patch.object(redirects_dns.os, "walk", side_effect=_walk_err):
+                walk_val = redirects_dns.validate_redirects_file(r_file, site_dir=site)
+            self.assertIn("unreadable_site_dir", {e.code for e in walk_val.errors})
+
+        # TXT lookup distinguishes tool OSError fallback, failed query vs missing tools, and nonzero nslookup exit.
+        with (
+            mock.patch.object(redirects_dns.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"),
+            mock.patch.object(
+                redirects_dns.subprocess,
+                "run",
+                side_effect=[
+                    OSError("Exec format error"),
+                    subprocess.CompletedProcess(["nslookup"], 0, stdout='text = "rapadura-verify=ok"\n', stderr=""),
+                ],
+            ),
+        ):
+            vals, warn = redirects_dns._lookup_txt_records("_rapadura-verify.example.com", 2.0)
+            self.assertEqual(vals, ["rapadura-verify=ok"])
+            self.assertIsNone(warn)
+
+        with (
+            mock.patch.object(redirects_dns.shutil, "which", side_effect=lambda name: "/usr/bin/dig" if name == "dig" else None),
+            mock.patch.object(redirects_dns.subprocess, "run", side_effect=subprocess.TimeoutExpired(["dig"], 2.0)),
+        ):
+            vals_to, warn_to = redirects_dns._lookup_txt_records("_rapadura-verify.example.com", 2.0)
+            self.assertIsNone(vals_to)
+            self.assertEqual(warn_to, "txt_lookup_failed")
+
+        with (
+            mock.patch.object(redirects_dns.shutil, "which", side_effect=lambda name: "/usr/bin/nslookup" if name == "nslookup" else None),
+            mock.patch.object(
+                redirects_dns.subprocess,
+                "run",
+                return_value=subprocess.CompletedProcess(["nslookup"], 2, stdout="", stderr="connection timed out"),
+            ),
+        ):
+            vals_ns, warn_ns = redirects_dns._lookup_txt_records("_rapadura-verify.example.com", 2.0)
+            self.assertIsNone(vals_ns)
+            self.assertEqual(warn_ns, "txt_lookup_failed")
+
+        single_ip = [(2, 1, 6, "", ("192.0.2.10", 443))]
+        with (
+            mock.patch.object(redirects_dns.socket, "getaddrinfo", return_value=single_ip),
+            mock.patch.object(redirects_dns, "_lookup_txt_records", return_value=(None, "txt_lookup_failed")),
+            mock.patch.object(redirects_dns, "_single_probe", return_value=(200, {}, b"ok")),
+        ):
+            failed_q = redirects_dns.check_custom_domain("www.example.com", expected_ip="192.0.2.10", verify_token="abc")
+            self.assertEqual(failed_q["errors"][0]["code"], "verify_txt_unverified")
+            self.assertNotIn("neither", failed_q["errors"][0]["message"].lower())
+
+        # Live raw redirect opener handles malformed Location without urllib raising before handler catches it.
+        with _StubServer({"/": (302, {"Location": "https://[bad/"}, b"")}) as srv:
+            opener = redirects_dns._build_no_redirect_opener()
+            status, hdrs, _ = redirects_dns._single_probe(opener, srv.base_url + "/", 2.0)
+            self.assertEqual(status, 302)
+            self.assertEqual(hdrs["location"], "https://[bad/")
+
+        # 300 with Location checks HTTP downgrade; 300 without Location succeeds; Unicode Location encodes cleanly.
+        with (
+            mock.patch.object(redirects_dns.socket, "getaddrinfo", return_value=single_ip),
+            mock.patch.object(redirects_dns, "_lookup_txt_records", return_value=(["rapadura-verify=abc"], None)),
+            mock.patch.object(redirects_dns, "_single_probe", return_value=(300, {"location": "http://www.example.com/"}, b"")),
+        ):
+            r300_http = redirects_dns.check_custom_domain("www.example.com", expected_ip="192.0.2.10", verify_token="abc")
+            self.assertIn("https_redirect_downgrade", {e["code"] for e in r300_http["errors"]})
+
+        with (
+            mock.patch.object(redirects_dns.socket, "getaddrinfo", return_value=single_ip),
+            mock.patch.object(redirects_dns, "_lookup_txt_records", return_value=(["rapadura-verify=abc"], None)),
+            mock.patch.object(redirects_dns, "_single_probe", return_value=(300, {}, b"")),
+        ):
+            r300_empty = redirects_dns.check_custom_domain("www.example.com", expected_ip="192.0.2.10", verify_token="abc")
+            self.assertEqual(r300_empty["errors"], [])
+
+        seen_probe_urls: list[str] = []
+
+        def _unicode_redir_probe(opener, url, timeout):
+            seen_probe_urls.append(url)
+            if url == "https://www.example.com/":
+                return (302, {"location": "/caf\u00e9"}, b"")
+            return (200, {}, b"ok")
+
+        with (
+            mock.patch.object(redirects_dns.socket, "getaddrinfo", return_value=single_ip),
+            mock.patch.object(redirects_dns, "_lookup_txt_records", return_value=(["rapadura-verify=abc"], None)),
+            mock.patch.object(redirects_dns, "_single_probe", side_effect=_unicode_redir_probe),
+        ):
+            r_uni = redirects_dns.check_custom_domain("www.example.com", expected_ip="192.0.2.10", verify_token="abc")
+            self.assertEqual(r_uni["errors"], [])
+            self.assertEqual(seen_probe_urls, ["https://www.example.com/", "https://www.example.com/caf%C3%A9"])
 
     def test_verify_live_site_single_and_compare_modes(self) -> None:
         broken_live_routes = {
@@ -589,6 +830,128 @@ class RedirectsAndLiveTests(unittest.TestCase):
             comp = verify_live.compare_sites(live_rep, cand_rep)
             self.assertEqual(comp["verdict"], "live_healthier")
             self.assertEqual(comp["candidate_route_regressions"], ["/"])
+
+    def test_verify_live_round3_srcset_ports_preflight_hop_no_buffer_idna_ambiguous_and_unverified_cand(self) -> None:
+        # 1. WHATWG srcset keeps internal URL commas and skips data URIs.
+        self.assertEqual(
+            verify_live._parse_srcset("/image?crop=1,2 2x, data:image/png;base64,AAAA 1x, /hero.webp (min-width: 1px, 2px)"),
+            ["/image?crop=1,2", "/hero.webp"],
+        )
+
+        # 2. Explicit default ports match implicit default ports; non-default ports stay distinct.
+        self.assertEqual(verify_live._origin_key("https://site.example:443/home"), verify_live._origin_key("https://site.example/"))
+        self.assertEqual(verify_live._origin_key("http://site.example:80/a"), verify_live._origin_key("http://site.example/"))
+        self.assertNotEqual(verify_live._origin_key("https://site.example:8443/"), verify_live._origin_key("https://site.example/"))
+
+        # 3. Unreachable cross-origin redirect target must be withheld BEFORE connecting -> unverified_comparison.
+        dead_redir_routes = {
+            "/": (200, {"Content-Type": "text/html"}, b"<h1>Live</h1>"),
+            "/about": (302, {"Location": "http://127.0.0.1:1/unreachable"}, b""),
+        }
+        cand_ok_routes = {
+            "/": (200, {"Content-Type": "text/html"}, b"<h1>Cand</h1>"),
+            "/about": (200, {"Content-Type": "text/html"}, b"<h1>About</h1>"),
+        }
+        with _StubServer(dead_redir_routes) as live_srv, _StubServer(cand_ok_routes) as cand_srv:
+            live_rep = verify_live.inspect_site_url(live_srv.base_url, ["/about"], enforce_same_origin=True)
+            cand_rep = verify_live.inspect_site_url(cand_srv.base_url, ["/about"], enforce_same_origin=True)
+            self.assertEqual(live_rep["errors"][0]["code"], "cross_origin_redirect")
+            self.assertTrue(live_rep["reachable"])
+            comp = verify_live.compare_sites(live_rep, cand_rep)
+            self.assertEqual(comp["verdict"], "unverified_comparison")
+            self.assertEqual(comp["uncomparable_routes"], ["/about"])
+
+        # 4. Asset fallback GET after 405 HEAD must NOT buffer the response body; invalid >63-byte IDNA host emits JSON error.
+        bad_idna_host = "\u00e9" * 64 + ".example"
+        media_routes = {
+            "/": (
+                200,
+                {"Content-Type": "text/html"},
+                f"<!doctype html><script src='https://{bad_idna_host}/bad.js'></script><video src='/clip.mp4'></video>".encode(),
+            ),
+            "/clip.mp4": (405, {"Content-Type": "video/mp4"}, b"X" * 65536),
+        }
+
+        class _Head405Handler(BaseHTTPRequestHandler):
+            def do_HEAD(inner_self) -> None:
+                if inner_self.path == "/clip.mp4":
+                    inner_self.send_response(405)
+                    inner_self.end_headers()
+                    return
+                inner_self.send_response(404)
+                inner_self.end_headers()
+
+            def do_GET(inner_self) -> None:
+                status, hdrs, body = media_routes.get(inner_self.path, (404, {"Content-Type": "text/html"}, b"404"))
+                status_to_send = 200 if inner_self.path == "/clip.mp4" else status
+                inner_self.send_response(status_to_send)
+                for k, v in hdrs.items():
+                    inner_self.send_header(k, v)
+                inner_self.send_header("Content-Length", str(len(body)))
+                inner_self.end_headers()
+                inner_self.wfile.write(body)
+
+            def log_message(inner_self, *args) -> None:
+                return
+
+        from http.server import ThreadingHTTPServer as _THS
+        import http.client as _hc
+
+        srv = _THS(("127.0.0.1", 0), _Head405Handler)
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        try:
+            url = f"http://127.0.0.1:{srv.server_address[1]}"
+            with mock.patch.object(_hc.HTTPResponse, "read", autospec=True, wraps=_hc.HTTPResponse.read) as read_spy:
+                rep = verify_live.inspect_site_url(url, [])
+            self.assertIn("malformed_asset_url", {e["code"] for e in rep["errors"]})
+            clip_entries = [a for a in rep["assets"] if a["path"] == "/clip.mp4"]
+            self.assertEqual(len(clip_entries), 1)
+            self.assertTrue(clip_entries[0]["ok"])
+            # One read() for HTML '/', zero read() calls for /clip.mp4 fallback GET!
+            self.assertEqual(read_spy.call_count, 1)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+        # 5. Multi-origin live assets sharing path '/app.js' via --allow-origin must stay order-independent (ambiguous_asset_paths).
+        with (
+            _StubServer({"/app.js": (200, {"Content-Type": "application/javascript"}, b"ok"), "/about": (200, {"Content-Type": "text/html"}, b"<script src='/app.js'></script>")}) as custom_srv,
+            _StubServer({"/": (200, {"Content-Type": "text/html"}, b"<script src='/app.js'></script>"), "/about": (200, {"Content-Type": "text/html"}, b"<script src='/app.js'></script>"), "/app.js": (200, {"Content-Type": "application/javascript"}, b"ok")}) as cand_srv,
+        ):
+            live_routes_a = {
+                "/": (200, {"Content-Type": "text/html"}, b"<script src='/app.js'></script>"),
+                "/app.js": (404, {"Content-Type": "text/html"}, b"404"),
+                "/about": (302, {"Location": custom_srv.base_url + "/about"}, b""),
+            }
+            with _StubServer(live_routes_a) as live_srv:
+                rep_live = verify_live.inspect_site_url(
+                    live_srv.base_url,
+                    ["/about"],
+                    allowed_origins=[custom_srv.base_url],
+                )
+                rep_cand = verify_live.inspect_site_url(cand_srv.base_url, ["/about"])
+                comp_multi = verify_live.compare_sites(rep_live, rep_cand)
+                self.assertIn("/app.js", comp_multi["ambiguous_asset_paths"])
+                self.assertEqual(comp_multi["broken_on_live_ok_on_candidate"], [])
+
+        # 6. Unverified candidate asset redirect must NOT appear in ok_on_live_broken_on_candidate.
+        live_ok = {
+            "/": (200, {"Content-Type": "text/html"}, b"<script src='/app.js'></script>"),
+            "/app.js": (200, {"Content-Type": "application/javascript"}, b"ok"),
+        }
+        with _StubServer(live_ok) as l_srv:
+            cand_redir = {
+                "/": (200, {"Content-Type": "text/html"}, b"<script src='/app.js'></script>"),
+                "/app.js": (302, {"Location": l_srv.base_url + "/app.js"}, b""),
+            }
+            with _StubServer(cand_redir) as c_srv:
+                l_rep = verify_live.inspect_site_url(l_srv.base_url, [])
+                c_rep = verify_live.inspect_site_url(c_srv.base_url, [])
+                comp = verify_live.compare_sites(l_rep, c_rep)
+                self.assertEqual(comp["verdict"], "unverified_comparison")
+                self.assertEqual(comp["uncomparable_assets"], ["/app.js"])
+                self.assertEqual(comp["ok_on_live_broken_on_candidate"], [])
 
 
 if __name__ == "__main__":

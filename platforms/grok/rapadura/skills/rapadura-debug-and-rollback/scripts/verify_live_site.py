@@ -15,6 +15,8 @@ from urllib.parse import quote, urljoin, urlsplit, urlunsplit
 
 DEFAULT_TIMEOUT_SECONDS = 10.0
 DEFAULT_MAX_ASSETS = 40
+MAX_REDIRECT_HOPS = 10
+DEFAULT_PORTS = {"http": 80, "https": 443}
 
 NON_HTML_EXTENSION_KINDS: dict[str, str] = {
     ".css": "css",
@@ -41,22 +43,35 @@ NON_HTML_ASSET_KINDS = {"script", "stylesheet", "image", "icon", "manifest", "me
 
 
 def _parse_srcset(srcset_value: str) -> list[str]:
+    """Parse WHATWG srcset attribute values without splitting internal URL commas."""
     urls: list[str] = []
-    parts = srcset_value.split(",")
-    skip_next = False
-    for raw_part in parts:
-        if skip_next:
-            skip_next = False
-            continue
-        candidate = raw_part.strip()
-        if not candidate:
-            continue
-        if candidate.lower().startswith("data:"):
-            # Base64 data URIs contain an internal comma before payload bytes.
-            skip_next = True
-            continue
-        url_token = candidate.split(None, 1)[0]
-        if url_token:
+    n = len(srcset_value)
+    idx = 0
+    while idx < n:
+        while idx < n and (srcset_value[idx].isspace() or srcset_value[idx] == ","):
+            idx += 1
+        if idx >= n:
+            break
+        url_start = idx
+        while idx < n and not srcset_value[idx].isspace():
+            idx += 1
+        url_token = srcset_value[url_start:idx]
+        if url_token.endswith(","):
+            url_token = url_token.rstrip(",")
+        else:
+            # Consume optional descriptors up to the next top-level comma (respecting parentheses).
+            paren_depth = 0
+            while idx < n:
+                ch = srcset_value[idx]
+                if ch == "(":
+                    paren_depth += 1
+                elif ch == ")" and paren_depth > 0:
+                    paren_depth -= 1
+                elif ch == "," and paren_depth == 0:
+                    idx += 1
+                    break
+                idx += 1
+        if url_token and not url_token.lower().startswith("data:"):
             urls.append(url_token)
     return urls
 
@@ -75,9 +90,8 @@ class _HtmlInspector(HTMLParser):
         if t == "title":
             self._in_title = True
         elif t == "base":
-            href = attr_map.get("href", "").strip()
-            if href and self.base_href is None:
-                self.base_href = href
+            if "href" in attr_map and self.base_href is None:
+                self.base_href = attr_map["href"].strip()
         elif t == "link":
             rel = attr_map.get("rel", "").lower().split()
             href = attr_map.get("href", "").strip()
@@ -132,6 +146,34 @@ class _HtmlInspector(HTMLParser):
         return " ".join("".join(self.title_parts).split())
 
 
+class _CrossOriginRedirectError(Exception):
+    def __init__(self, status: int, target_url: str, target_origin: str) -> None:
+        super().__init__(f"HTTP {status} redirected cross-origin to {target_origin}")
+        self.status = status
+        self.target_url = target_url
+        self.target_origin = target_origin
+
+
+class _RawRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def http_error_302(self, req, fp, code, msg, headers):
+        return fp
+
+    http_error_300 = http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
+
+
+def _encode_host(hostname: str) -> str:
+    if ":" in hostname:
+        return f"[{hostname.lower()}]"
+    try:
+        hostname.encode("ascii")
+        return hostname.lower()
+    except UnicodeEncodeError:
+        try:
+            return hostname.encode("idna").decode("ascii").lower()
+        except UnicodeError as exc:
+            raise ValueError(f"Invalid hostname {hostname!r}: {exc}") from exc
+
+
 def _encode_netloc(netloc: str) -> str:
     if not netloc:
         return ""
@@ -141,29 +183,35 @@ def _encode_netloc(netloc: str) -> str:
         encoded_hostport = f"{host.lower()}{close_bracket}{rest}"
     else:
         host, colon, port = hostport.partition(":")
-        try:
-            host.encode("ascii")
-            encoded_host = host.lower()
-        except UnicodeEncodeError:
-            encoded_host = host.encode("idna").decode("ascii").lower()
+        encoded_host = _encode_host(host)
         encoded_hostport = f"{encoded_host}{colon}{port}"
     return f"{userinfo}{sep}{encoded_hostport}" if sep else encoded_hostport
 
 
-def _normalize_origin(raw: str) -> str:
-    parts = urlsplit(raw.strip())
+def _origin_key_from_parts(parts) -> str:
     scheme = parts.scheme.lower()
-    if scheme not in ("http", "https") or not parts.netloc:
-        raise ValueError(f"Invalid http(s) URL: {raw!r}")
-    return f"{scheme}://{_encode_netloc(parts.netloc)}"
+    hostname = parts.hostname
+    if scheme not in ("http", "https") or not hostname:
+        raise ValueError(f"Invalid http(s) URL: {parts.geturl()!r}")
+    port = parts.port
+    host_str = _encode_host(hostname)
+    if port is None or DEFAULT_PORTS.get(scheme) == port:
+        return f"{scheme}://{host_str}"
+    return f"{scheme}://{host_str}:{port}"
+
+
+def _origin_key(raw: str) -> str:
+    return _origin_key_from_parts(urlsplit(raw.strip()))
+
+
+def _normalize_origin(raw: str) -> str:
+    return _origin_key(raw)
 
 
 def _normalize_base_url(raw: str) -> str:
     parts = urlsplit(raw.strip())
-    scheme = parts.scheme.lower()
-    if scheme not in ("http", "https") or not parts.netloc:
-        raise ValueError(f"Invalid http(s) URL: {raw!r}")
-    return f"{scheme}://{_encode_netloc(parts.netloc)}{parts.path.rstrip('/')}"
+    origin = _origin_key_from_parts(parts)
+    return f"{origin}{parts.path.rstrip('/')}"
 
 
 def _encode_request_url(url: str) -> str:
@@ -174,35 +222,81 @@ def _encode_request_url(url: str) -> str:
     return urlunsplit((parts.scheme, netloc, path, query, ""))
 
 
-class _EncodingRedirectHandler(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        encoded_newurl = _encode_request_url(newurl)
-        return super().redirect_request(req, fp, code, msg, headers, encoded_newurl)
+def _fetch(
+    url: str,
+    *,
+    method: str = "GET",
+    timeout: float = DEFAULT_TIMEOUT_SECONDS,
+    read_body: bool = True,
+    permitted_origins: set[str] | None = None,
+) -> tuple[int, str, dict[str, str], bytes]:
+    curr_url = _encode_request_url(url)
+    curr_method = method
+    opener = urllib.request.build_opener(_RawRedirectHandler())
+    seen_urls: set[str] = set()
 
-
-def _fetch(url: str, *, method: str = "GET", timeout: float = DEFAULT_TIMEOUT_SECONDS) -> tuple[int, str, dict[str, str], bytes]:
-    encoded_url = _encode_request_url(url)
-    req = urllib.request.Request(encoded_url, method=method, headers={"User-Agent": "rapadura-verify-live/0.1"})
-    opener = urllib.request.build_opener(_EncodingRedirectHandler())
-    try:
-        with opener.open(req, timeout=timeout) as resp:
-            headers = {k.lower(): v for k, v in resp.headers.items()}
-            body = resp.read() if method == "GET" else b""
-            return resp.status, resp.geturl(), headers, body
-    except urllib.error.HTTPError as err:
+    for hop in range(MAX_REDIRECT_HOPS + 1):
+        seen_urls.add(curr_url)
+        req = urllib.request.Request(curr_url, method=curr_method, headers={"User-Agent": "rapadura-verify-live/0.1"})
         try:
-            headers = {k.lower(): v for k, v in err.headers.items()}
-            body = err.read() if method == "GET" else b""
-            return err.code, err.geturl(), headers, body
-        finally:
-            err.close()
+            with opener.open(req, timeout=timeout) as resp:
+                status = resp.status
+                headers = {k.lower(): v for k, v in resp.headers.items()}
+                loc = headers.get("location", "").strip()
+                is_redirect = status in (301, 302, 303, 307, 308) and bool(loc)
+                body = resp.read() if (read_body and curr_method == "GET" and not is_redirect) else b""
+        except urllib.error.HTTPError as err:
+            try:
+                status = err.code
+                headers = {k.lower(): v for k, v in err.headers.items()}
+                loc = headers.get("location", "").strip()
+                is_redirect = status in (301, 302, 303, 307, 308) and bool(loc)
+                body = err.read() if (read_body and curr_method == "GET" and not is_redirect) else b""
+            finally:
+                err.close()
+
+        if status in (301, 302, 303, 307, 308) and loc:
+            if hop >= MAX_REDIRECT_HOPS:
+                raise urllib.error.URLError(f"Too many redirects (> {MAX_REDIRECT_HOPS}) starting from {url}")
+            next_url = urljoin(curr_url, loc)
+            next_origin = _origin_key(next_url)
+            encoded_next = _encode_request_url(next_url)
+            if permitted_origins is not None and next_origin not in permitted_origins:
+                raise _CrossOriginRedirectError(status, next_url, next_origin)
+            if encoded_next in seen_urls:
+                raise urllib.error.URLError(f"Redirect loop detected involving {encoded_next}")
+            if status == 303 and curr_method not in ("GET", "HEAD"):
+                curr_method = "GET"
+            curr_url = encoded_next
+            continue
+
+        return status, curr_url, headers, body
+
+    raise urllib.error.URLError(f"Too many redirects starting from {url}")
 
 
-def _probe_asset(url: str, timeout: float) -> tuple[int, str, str, str]:
+def _probe_asset(
+    url: str,
+    timeout: float,
+    *,
+    permitted_origins: set[str] | None = None,
+) -> tuple[int, str, str, str]:
     try:
-        status, final_url, headers, _ = _fetch(url, method="HEAD", timeout=timeout)
+        status, final_url, headers, _ = _fetch(
+            url,
+            method="HEAD",
+            timeout=timeout,
+            read_body=False,
+            permitted_origins=permitted_origins,
+        )
         if status in (405, 501):
-            status, final_url, headers, _ = _fetch(url, method="GET", timeout=timeout)
+            status, final_url, headers, _ = _fetch(
+                url,
+                method="GET",
+                timeout=timeout,
+                read_body=False,
+                permitted_origins=permitted_origins,
+            )
     except (urllib.error.URLError, http.client.HTTPException, OSError) as exc:
         raise RuntimeError(str(exc)) from exc
     return status, final_url, headers.get("content-type", ""), headers.get("cache-control", "")
@@ -246,11 +340,43 @@ def inspect_site_url(
     errors: list[dict[str, object]] = []
     fatal_transport_error: str | None = None
 
+    route_policy = permitted_origins if enforce_same_origin else None
     for route in ordered_routes:
         target_url = normalized + route
         try:
-            status, final_url, headers, body = _fetch(target_url, method="GET", timeout=timeout)
-            final_parts = urlsplit(final_url)
+            status, final_url, headers, body = _fetch(
+                target_url,
+                method="GET",
+                timeout=timeout,
+                read_body=True,
+                permitted_origins=route_policy,
+            )
+            final_origin = _origin_key(final_url)
+        except _CrossOriginRedirectError as exc:
+            msg = f"{target_url} redirected cross-origin to {exc.target_origin}; cannot verify redirected content as {origin}"
+            errors.append(
+                {
+                    "code": "cross_origin_redirect",
+                    "route": route,
+                    "url": target_url,
+                    "final_url": exc.target_url,
+                    "status": exc.status,
+                    "message": msg,
+                }
+            )
+            route_results.append(
+                {
+                    "route": route,
+                    "url": target_url,
+                    "final_url": exc.target_url,
+                    "status": exc.status,
+                    "ok": False,
+                    "comparable": False,
+                    "unverified_origin": True,
+                    "error": msg,
+                }
+            )
+            continue
         except (urllib.error.URLError, http.client.HTTPException, OSError) as exc:
             err_code = "incomplete_response" if isinstance(exc, http.client.HTTPException) else "network_error"
             fatal_transport_error = f"{target_url}: {exc}"
@@ -264,33 +390,6 @@ def inspect_site_url(
             errors.append({"code": "malformed_redirect_url", "route": route, "url": target_url, "message": msg})
             route_results.append(
                 {"route": route, "url": target_url, "status": None, "ok": False, "comparable": True, "error": msg}
-            )
-            continue
-
-        final_origin = f"{final_parts.scheme.lower()}://{_encode_netloc(final_parts.netloc)}"
-        if enforce_same_origin and final_origin not in permitted_origins:
-            msg = f"{target_url} redirected cross-origin to {final_origin}; cannot verify redirected content as {origin}"
-            errors.append(
-                {
-                    "code": "cross_origin_redirect",
-                    "route": route,
-                    "url": target_url,
-                    "final_url": final_url,
-                    "status": status,
-                    "message": msg,
-                }
-            )
-            route_results.append(
-                {
-                    "route": route,
-                    "url": target_url,
-                    "final_url": final_url,
-                    "status": status,
-                    "ok": False,
-                    "comparable": False,
-                    "unverified_origin": True,
-                    "error": msg,
-                }
             )
             continue
 
@@ -322,6 +421,9 @@ def inspect_site_url(
                 try:
                     abs_asset = urljoin(doc_base, raw_asset)
                     a_parts = urlsplit(abs_asset)
+                    if a_parts.scheme.lower() not in ("http", "https"):
+                        continue
+                    asset_origin = _origin_key_from_parts(a_parts)
                 except ValueError as exc:
                     errors.append(
                         {
@@ -332,7 +434,7 @@ def inspect_site_url(
                         }
                     )
                     continue
-                if f"{a_parts.scheme.lower()}://{_encode_netloc(a_parts.netloc)}" != final_origin:
+                if asset_origin != final_origin:
                     continue
                 if abs_asset not in seen_assets:
                     seen_assets.add(abs_asset)
@@ -368,10 +470,42 @@ def inspect_site_url(
     asset_results: list[dict[str, object]] = []
     for asset_url, asset_kind in discovered_assets[:max_assets]:
         a_parts = urlsplit(asset_url)
+        asset_origin = _origin_key_from_parts(a_parts)
         rel_asset = (a_parts.path or "/") + (f"?{a_parts.query}" if a_parts.query else "")
         try:
-            a_status, a_final_url, a_ctype, a_cache = _probe_asset(asset_url, timeout)
-            a_final_parts = urlsplit(a_final_url)
+            a_status, a_final_url, a_ctype, a_cache = _probe_asset(
+                asset_url,
+                timeout,
+                permitted_origins=route_policy,
+            )
+            a_final_origin = _origin_key(a_final_url)
+        except _CrossOriginRedirectError as exc:
+            msg = f"Asset {rel_asset} ({asset_kind}) redirected cross-origin to {exc.target_origin}; cannot verify redirected asset as {origin}"
+            errors.append(
+                {
+                    "code": "cross_origin_asset_redirect",
+                    "asset": rel_asset,
+                    "kind": asset_kind,
+                    "url": asset_url,
+                    "final_url": exc.target_url,
+                    "status": exc.status,
+                    "message": msg,
+                }
+            )
+            asset_results.append(
+                {
+                    "path": rel_asset,
+                    "origin": asset_origin,
+                    "kind": asset_kind,
+                    "url": asset_url,
+                    "final_url": exc.target_url,
+                    "status": exc.status,
+                    "ok": False,
+                    "unverified_origin": True,
+                    "error": msg,
+                }
+            )
+            continue
         except ValueError as exc:
             msg = f"Asset {rel_asset} ({asset_kind}) hit malformed redirect URL: {exc}"
             errors.append(
@@ -386,6 +520,7 @@ def inspect_site_url(
             asset_results.append(
                 {
                     "path": rel_asset,
+                    "origin": asset_origin,
                     "kind": asset_kind,
                     "url": asset_url,
                     "status": None,
@@ -396,10 +531,19 @@ def inspect_site_url(
             continue
         except Exception as exc:
             errors.append({"code": "asset_network_error", "asset": rel_asset, "url": asset_url, "message": str(exc)})
-            asset_results.append({"path": rel_asset, "kind": asset_kind, "url": asset_url, "status": None, "ok": False, "error": str(exc)})
+            asset_results.append(
+                {
+                    "path": rel_asset,
+                    "origin": asset_origin,
+                    "kind": asset_kind,
+                    "url": asset_url,
+                    "status": None,
+                    "ok": False,
+                    "error": str(exc),
+                }
+            )
             continue
 
-        a_final_origin = f"{a_final_parts.scheme.lower()}://{_encode_netloc(a_final_parts.netloc)}"
         if enforce_same_origin and a_final_origin not in permitted_origins:
             msg = f"Asset {rel_asset} ({asset_kind}) redirected cross-origin to {a_final_origin}; cannot verify redirected asset as {origin}"
             errors.append(
@@ -416,6 +560,7 @@ def inspect_site_url(
             asset_results.append(
                 {
                     "path": rel_asset,
+                    "origin": asset_origin,
                     "kind": asset_kind,
                     "url": asset_url,
                     "final_url": a_final_url,
@@ -448,6 +593,7 @@ def inspect_site_url(
         asset_results.append(
             {
                 "path": rel_asset,
+                "origin": asset_origin,
                 "kind": asset_kind,
                 "url": asset_url,
                 "final_url": a_final_url,
@@ -530,23 +676,36 @@ def compare_sites(live: dict[str, object], candidate: dict[str, object]) -> dict
             }
         )
 
-    live_assets = {a["path"]: a for a in live["assets"]}  # type: ignore[index]
-    cand_assets = {a["path"]: a for a in candidate["assets"]}  # type: ignore[index]
+    live_assets_by_path: dict[str, list[dict[str, object]]] = {}
+    for a in live["assets"]:  # type: ignore[index]
+        live_assets_by_path.setdefault(str(a["path"]), []).append(a)
+    cand_assets_by_path: dict[str, list[dict[str, object]]] = {}
+    for a in candidate["assets"]:  # type: ignore[index]
+        cand_assets_by_path.setdefault(str(a["path"]), []).append(a)
     uncomparable_assets = sorted(
         {str(a["path"]) for a in live["assets"] if a.get("unverified_origin")}  # type: ignore[index]
         | {str(a["path"]) for a in candidate["assets"] if a.get("unverified_origin")}  # type: ignore[index]
     )
 
-    broken_on_live_ok_on_candidate = sorted(
-        path
-        for path, la in live_assets.items()
-        if not la.get("unverified_origin") and not la.get("ok") and cand_assets.get(path, {}).get("ok")
-    )
-    ok_on_live_broken_on_candidate = sorted(
-        path
-        for path, la in live_assets.items()
-        if la.get("ok") and path in cand_assets and not cand_assets[path].get("ok")
-    )
+    all_asset_paths = sorted(set(live_assets_by_path) | set(cand_assets_by_path))
+    ambiguous_asset_paths: list[str] = []
+    broken_on_live_ok_on_candidate: list[str] = []
+    ok_on_live_broken_on_candidate: list[str] = []
+
+    for path in all_asset_paths:
+        la_list = live_assets_by_path.get(path, [])
+        ca_list = cand_assets_by_path.get(path, [])
+        if len(la_list) > 1 or len(ca_list) > 1:
+            ambiguous_asset_paths.append(path)
+            continue
+        if len(la_list) == 1 and len(ca_list) == 1:
+            la, ca = la_list[0], ca_list[0]
+            if la.get("unverified_origin") or ca.get("unverified_origin"):
+                continue
+            if not la.get("ok") and ca.get("ok"):
+                broken_on_live_ok_on_candidate.append(path)
+            elif la.get("ok") and not ca.get("ok"):
+                ok_on_live_broken_on_candidate.append(path)
 
     live_err_count = len(live["errors"])  # type: ignore[arg-type]
     cand_err_count = len(candidate["errors"])  # type: ignore[arg-type]
@@ -587,6 +746,7 @@ def compare_sites(live: dict[str, object], candidate: dict[str, object]) -> dict
         "candidate_error_count": cand_err_count,
         "uncomparable_routes": uncomparable_routes,
         "uncomparable_assets": uncomparable_assets,
+        "ambiguous_asset_paths": ambiguous_asset_paths,
         "candidate_route_regressions": candidate_route_regressions,
         "live_route_regressions": live_route_regressions,
         "route_diffs": route_diffs,
@@ -661,6 +821,8 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"  Uncomparable routes (cross-origin redirect): {', '.join(diff['uncomparable_routes'])}")
             if diff["uncomparable_assets"]:
                 print(f"  Uncomparable assets (cross-origin redirect): {', '.join(diff['uncomparable_assets'])}")
+            if diff["ambiguous_asset_paths"]:
+                print(f"  Ambiguous multi-origin assets (excluded from path diff): {', '.join(diff['ambiguous_asset_paths'])}")
             if diff["broken_on_live_ok_on_candidate"]:
                 print(f"  Assets fixed in candidate: {', '.join(diff['broken_on_live_ok_on_candidate'])}")
         return 0 if reachable_both else 1

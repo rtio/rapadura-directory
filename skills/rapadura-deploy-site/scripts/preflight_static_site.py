@@ -13,16 +13,19 @@ from pathlib import Path
 import posixpath
 import re
 import shlex
+import stat
 import sys
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 MAX_FILES_DEFAULT = 20000
 MAX_FILE_MB_DEFAULT = 100
 MAX_TOTAL_MB_DEFAULT = 100
 INLINE_THRESHOLD_KB_DEFAULT = 512
 SECRET_SCAN_CHUNK_BYTES = 256 * 1024
-SECRET_SCAN_OVERLAP_CHARS = 256
+MAX_SECRET_PATTERN_CHARS = 255
+SECRET_SCAN_OVERLAP_CHARS = MAX_SECRET_PATTERN_CHARS + 64
 MAX_HTML_SCAN_BYTES = 5 * 1024 * 1024
+SYNTHETIC_SITE_ORIGIN = "https://site.invalid"
 
 TEXT_SECRET_SCAN_EXTENSIONS = {
     ".html",
@@ -190,12 +193,13 @@ GENERATOR_MARKERS: tuple[tuple[str, tuple[str, ...], str], ...] = (
 )
 
 # Constructed dynamically so secret scanners do not false-positive on detector definitions.
-SECRET_REGEXES: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("rapadura_live_token", re.compile(r"rpd_" + r"live_[A-Za-z0-9_-]{8,}")),
-    ("github_token", re.compile(r"\b(?:gh" + r"[pou]|gh" + r"[sr])_[A-Za-z0-9]{20,}\b")),
-    ("github_fine_grained_pat", re.compile(r"\bgithub_" + r"pat_[A-Za-z0-9_]{20,}\b")),
-    ("aws_access_key", re.compile(r"\bAK" + r"IA[0-9A-Z]{16}\b")),
-    ("pem_private_key", re.compile(r"-----BEGIN (?:[A-Z0-9 ]+ )?" + r"PRIVATE KEY-----")),
+# Third tuple element indicates whether a trailing word boundary can be invalidated by subsequent characters.
+SECRET_REGEXES: tuple[tuple[str, re.Pattern[str], bool], ...] = (
+    ("rapadura_live_token", re.compile(r"rpd_" + r"live_[A-Za-z0-9_-]{8,}"), False),
+    ("github_token", re.compile(r"\b(?:gh" + r"[pou]|gh" + r"[sr])_[A-Za-z0-9]{20,251}\b"), True),
+    ("github_fine_grained_pat", re.compile(r"\bgithub_" + r"pat_[A-Za-z0-9_]{20,244}\b"), True),
+    ("aws_access_key", re.compile(r"\bAK" + r"IA[0-9A-Z]{16}\b"), True),
+    ("pem_private_key", re.compile(r"-----BEGIN (?:[A-Z0-9 ]{1,48} )?" + r"PRIVATE KEY-----"), False),
 )
 
 HASHED_FILENAME_RE = re.compile(r"(?:^|[._-])[0-9a-fA-F]{6,}(?:[._-]|$)")
@@ -247,9 +251,8 @@ class _LinkExtractor(HTMLParser):
         line, _ = self.getpos()
         attr_map = {k.lower(): v for k, v in attrs if k}
         if tag_lower == "base":
-            href = (attr_map.get("href") or "").strip()
-            if href and self.base_href is None:
-                self.base_href = href
+            if "href" in attr_map and self.base_href is None:
+                self.base_href = (attr_map["href"] or "").strip()
                 self.base_line = line
             return
         target_attrs = self.TAG_ATTRS.get(tag_lower)
@@ -415,7 +418,7 @@ def parse_redirects_text(text: str, rel_path: str = "_redirects") -> RedirectPar
         seen_sources[source] = lineno
         result.sources.add(source)
 
-        if target == source:
+        if target.startswith("/") and parsed_target.path == source:
             result.errors.append(
                 AuditIssue(
                     code="redirect_self_loop",
@@ -427,7 +430,7 @@ def parse_redirects_text(text: str, rel_path: str = "_redirects") -> RedirectPar
             continue
 
         if target.startswith("/"):
-            local_edges[source] = (target, lineno)
+            local_edges[source] = (parsed_target.path, lineno)
 
     # Detect multi-hop cycles among local redirects in O(N) edge visits.
     checked: set[str] = set()
@@ -502,11 +505,11 @@ def _scan_file_secrets(
     ) -> None:
         prefix_len = len(prev_c)
         buf = prev_c + segment
-        for secret_kind, regex in SECRET_REGEXES:
+        for secret_kind, regex, needs_right_boundary in SECRET_REGEXES:
             for match in regex.finditer(buf):
                 if match.start() < prefix_len:
                     continue
-                if not is_complete_line and match.end() >= len(buf):
+                if needs_right_boundary and not is_complete_line and match.end() >= len(buf):
                     continue
                 key = (secret_kind, lineno, seg_base_char + match.start() - prefix_len)
                 if key in reported_findings:
@@ -588,30 +591,31 @@ def _scan_file_secrets(
 
 
 def _resolve_document_base(base_href: str | None, html_rel: str) -> tuple[str, bool, AuditIssue | None]:
-    """Resolve an HTML document's optional <base href> into a site-relative base directory."""
+    """Resolve an HTML document's optional <base href> into a site-relative base URL."""
+    doc_url = f"{SYNTHETIC_SITE_ORIGIN}/{html_rel}"
     doc_dir = posixpath.dirname(html_rel)
     if base_href is None:
-        return doc_dir, False, None
+        return doc_url, False, None
     trimmed = base_href.strip()
     if not trimmed or "{{" in trimmed or "${" in trimmed:
-        return doc_dir, False, None
+        return doc_url, False, None
     try:
         parts = urlsplit(trimmed)
     except ValueError as exc:
-        return doc_dir, False, AuditIssue(code="malformed_url", message=f"Malformed <base href> {base_href!r}: {exc}")
+        return doc_url, False, AuditIssue(code="malformed_url", message=f"Malformed <base href> {base_href!r}: {exc}")
 
     if parts.scheme or parts.netloc:
         host = (parts.hostname or "").lower()
         if host in LOCALHOST_HOSTS:
-            return doc_dir, True, AuditIssue(
+            return doc_url, True, AuditIssue(
                 code="localhost_reference",
                 message=f"<base href> points to local host ({base_href!r}), which will fail in production",
             )
-        return doc_dir, True, None
+        return doc_url, True, None
 
     path_only = parts.path
     if not path_only:
-        return doc_dir, False, None
+        return urljoin(doc_url, trimmed), False, None
 
     if path_only.startswith("/"):
         raw_parts = [seg for seg in path_only.split("/") if seg and seg != "."]
@@ -620,35 +624,29 @@ def _resolve_document_base(base_href: str | None, html_rel: str) -> tuple[str, b
             if seg == "..":
                 depth -= 1
                 if depth < 0:
-                    return doc_dir, False, AuditIssue(
+                    return doc_url, False, AuditIssue(
                         code="path_traversal",
                         message=f"<base href> {base_href!r} escapes site root with '..'",
                     )
             else:
                 depth += 1
-        dir_path = path_only if path_only.endswith("/") else posixpath.dirname(path_only)
-        norm = posixpath.normpath("/" + dir_path.lstrip("/")).lstrip("/")
-        base_dir = "" if norm == "." else norm
-        return base_dir, False, None
+    else:
+        base_parts = [seg for seg in doc_dir.split("/") if seg and seg != "."]
+        rel_parts = [seg for seg in path_only.split("/") if seg and seg != "."]
+        depth = len(base_parts)
+        for seg in rel_parts:
+            if seg == "..":
+                depth -= 1
+                if depth < 0:
+                    return doc_url, False, AuditIssue(
+                        code="path_traversal",
+                        message=f"Relative <base href> {base_href!r} escapes site root with '..'",
+                    )
+            else:
+                depth += 1
 
-    base_parts = [seg for seg in doc_dir.split("/") if seg and seg != "."]
-    rel_parts = [seg for seg in path_only.split("/") if seg and seg != "."]
-    depth = len(base_parts)
-    for seg in rel_parts:
-        if seg == "..":
-            depth -= 1
-            if depth < 0:
-                return doc_dir, False, AuditIssue(
-                    code="path_traversal",
-                    message=f"Relative <base href> {base_href!r} escapes site root with '..'",
-                )
-        else:
-            depth += 1
-    combined = posixpath.join(doc_dir, path_only) if doc_dir else path_only
-    dir_path = combined if path_only.endswith("/") else posixpath.dirname(combined)
-    norm = posixpath.normpath(dir_path) if dir_path else ""
-    base_dir = "" if norm in ("", ".") else norm
-    return base_dir, False, None
+    resolved_base_url = urljoin(doc_url, trimmed)
+    return resolved_base_url, False, None
 
 
 def _normalize_candidate_paths(
@@ -660,13 +658,11 @@ def _normalize_candidate_paths(
     exact_files: set[str],
     lower_map: dict[str, str],
     *,
-    base_dir: str | None = None,
+    base_url: str | None = None,
     base_is_external: bool = False,
 ) -> tuple[str, AuditIssue | None]:
     """Resolve one local HTML reference against exact-case files and Rapadura clean URLs."""
     ref = raw_ref.strip()
-    if not ref or ref.startswith("#"):
-        return "skip", None
     if "{{" in ref or "${" in ref:
         return "skip", None
 
@@ -703,53 +699,55 @@ def _normalize_candidate_paths(
     if base_is_external:
         return "skip", None
 
+    doc_url = f"{SYNTHETIC_SITE_ORIGIN}/{html_rel}"
+    effective_base_url = base_url or doc_url
+    doc_path = urlsplit(doc_url).path
+    base_parts = urlsplit(effective_base_url)
+
     path_only = parts.path
     if not path_only:
-        return "skip", None
-
-    if path_only.startswith("/"):
-        joined = path_only.lstrip("/")
-        norm = posixpath.normpath("/" + joined).lstrip("/")
-        # Detect root escape such as /../secret
-        raw_parts = [seg for seg in path_only.split("/") if seg and seg != "."]
-        depth = 0
-        for seg in raw_parts:
-            if seg == "..":
-                depth -= 1
-                if depth < 0:
-                    return "error", AuditIssue(
-                        code="path_traversal",
-                        message=f"Reference {ref!r} escapes site root with '..'",
-                    )
-            else:
-                depth += 1
-        rel_target = "" if norm == "." else norm
+        if base_parts.path == doc_path:
+            return "skip", None
+        target_path = base_parts.path
     else:
-        effective_base = posixpath.dirname(html_rel) if base_dir is None else base_dir
-        base_parts = [seg for seg in effective_base.split("/") if seg and seg != "."]
-        rel_parts = [seg for seg in path_only.split("/") if seg and seg != "."]
-        depth = len(base_parts)
-        for seg in rel_parts:
-            if seg == "..":
-                depth -= 1
-                if depth < 0:
-                    return "error", AuditIssue(
-                        code="path_traversal",
-                        message=f"Relative reference {ref!r} escapes site root with '..'",
-                    )
-            else:
-                depth += 1
-        combined = posixpath.join(effective_base, path_only) if effective_base else path_only
-        norm = posixpath.normpath(combined)
-        rel_target = "" if norm == "." else norm
+        if path_only.startswith("/"):
+            raw_parts = [seg for seg in path_only.split("/") if seg and seg != "."]
+            depth = 0
+            for seg in raw_parts:
+                if seg == "..":
+                    depth -= 1
+                    if depth < 0:
+                        return "error", AuditIssue(
+                            code="path_traversal",
+                            message=f"Reference {ref!r} escapes site root with '..'",
+                        )
+                else:
+                    depth += 1
+        else:
+            base_dir_path = base_parts.path if base_parts.path.endswith("/") else posixpath.dirname(base_parts.path)
+            base_parts_list = [seg for seg in base_dir_path.split("/") if seg and seg != "."]
+            rel_parts = [seg for seg in path_only.split("/") if seg and seg != "."]
+            depth = len(base_parts_list)
+            for seg in rel_parts:
+                if seg == "..":
+                    depth -= 1
+                    if depth < 0:
+                        return "error", AuditIssue(
+                            code="path_traversal",
+                            message=f"Relative reference {ref!r} escapes site root with '..'",
+                        )
+                else:
+                    depth += 1
+        target_path = urlsplit(urljoin(effective_base_url, path_only)).path
 
+    rel_target = target_path.lstrip("/")
     if rel_target == "_redirects":
         return "error", AuditIssue(
             code="broken_local_reference",
             message="Reference points to '/_redirects', which Rapadura never serves publicly",
         )
 
-    is_dir_ref = path_only.endswith("/") or rel_target == ""
+    is_dir_ref = target_path.endswith("/") or rel_target == ""
     candidates: list[str] = []
     if is_dir_ref:
         candidates.append("index.html" if not rel_target else f"{rel_target}/index.html")
@@ -802,7 +800,17 @@ def audit_site(
     warnings: list[AuditIssue] = []
 
     if site_dir.is_symlink():
+        msg = f"Site root must not be a symlink: {site_dir}"
         errors.append(AuditIssue(code="symlink_forbidden", path=str(site_dir), message="Site root must not be a symlink"))
+        return {
+            "ok": False,
+            "site_dir": str(site_dir),
+            "detected_framework": detected_framework,
+            "summary": {"file_count": 0, "total_bytes": 0, "binary_count": 0},
+            "transport_recommendation": {"mode": "unavailable", "reason": msg},
+            "errors": [e.to_dict() for e in errors],
+            "warnings": [],
+        }
 
     if not site_dir.exists() or not site_dir.is_dir():
         msg = f"Static site directory not found: {site_dir}"
@@ -831,7 +839,21 @@ def audit_site(
     has_404_html = False
     redirects_rel: str | None = None
 
-    for dirpath, dirnames, filenames in os.walk(site_dir, topdown=True, followlinks=False):
+    def _on_walk_error(exc: OSError) -> None:
+        bad_path = exc.filename or ""
+        try:
+            rel_bad = Path(bad_path).relative_to(site_dir).as_posix() if bad_path else ""
+        except ValueError:
+            rel_bad = bad_path
+        errors.append(
+            AuditIssue(
+                code="unreadable_directory",
+                path=rel_bad or str(site_dir),
+                message=f"Could not inspect directory '{rel_bad or site_dir}': {exc}",
+            )
+        )
+
+    for dirpath, dirnames, filenames in os.walk(site_dir, topdown=True, followlinks=False, onerror=_on_walk_error):
         dir_p = Path(dirpath)
         rel_dir = "" if dir_p == site_dir else dir_p.relative_to(site_dir).as_posix()
 
@@ -857,17 +879,38 @@ def audit_site(
         for fname in sorted(filenames):
             file_p = dir_p / fname
             rel_file = f"{rel_dir}/{fname}" if rel_dir else fname
-            if file_p.is_symlink():
+            try:
+                st = os.lstat(file_p)
+            except OSError as exc:
+                errors.append(
+                    AuditIssue(
+                        code="unreadable_file_metadata",
+                        path=rel_file,
+                        message=f"Could not inspect file '{rel_file}': {exc}",
+                    )
+                )
+                continue
+            if stat.S_ISLNK(st.st_mode):
                 errors.append(AuditIssue(code="symlink_forbidden", path=rel_file, message=f"Symlink file forbidden: {rel_file}"))
+                continue
+            if not stat.S_ISREG(st.st_mode):
+                errors.append(
+                    AuditIssue(
+                        code="non_regular_file_forbidden",
+                        path=rel_file,
+                        message=f"Non-regular file '{rel_file}' (FIFO/socket/device) must not be published",
+                    )
+                )
                 continue
 
             exact_files.add(rel_file)
             lower_map.setdefault(rel_file.lower(), rel_file)
             file_count += 1
-            size = file_p.stat().st_size
+            size = st.st_size
             total_bytes += size
 
-            if size > max_file_bytes:
+            is_oversized = size > max_file_bytes
+            if is_oversized:
                 errors.append(
                     AuditIssue(
                         code="file_too_large",
@@ -881,8 +924,6 @@ def audit_site(
 
             if rel_file == "404.html":
                 has_404_html = True
-            if rel_file == "_redirects":
-                redirects_rel = rel_file
 
             if fname_lower in FORBIDDEN_SERVER_FILENAMES or ext_lower in FORBIDDEN_SERVER_EXTENSIONS:
                 errors.append(
@@ -931,12 +972,17 @@ def audit_site(
             if "/" not in rel_file and ext_lower in (".css", ".js") and not HASHED_FILENAME_RE.search(fname):
                 unhashed_top_assets.append(rel_file)
 
-            if ext_lower in (".html", ".htm"):
-                html_files.append(rel_file)
-
-            is_utf8_text = _scan_file_secrets(file_p, rel_file, ext_lower, errors, warnings)
-            if ext_lower in BINARY_ASSET_EXTENSIONS or not is_utf8_text:
-                binary_count += 1
+            if is_oversized:
+                if ext_lower in BINARY_ASSET_EXTENSIONS:
+                    binary_count += 1
+            else:
+                if rel_file == "_redirects":
+                    redirects_rel = rel_file
+                if ext_lower in (".html", ".htm"):
+                    html_files.append(rel_file)
+                is_utf8_text = _scan_file_secrets(file_p, rel_file, ext_lower, errors, warnings)
+                if ext_lower in BINARY_ASSET_EXTENSIONS or not is_utf8_text:
+                    binary_count += 1
 
     if file_count > max_files:
         errors.append(
@@ -1038,7 +1084,7 @@ def audit_site(
         parser = _LinkExtractor()
         parser.feed(html_text)
         parser.close()
-        base_dir, base_is_external, base_issue = _resolve_document_base(parser.base_href, html_rel)
+        base_url, base_is_external, base_issue = _resolve_document_base(parser.base_href, html_rel)
         if base_issue is not None:
             base_issue.path = html_rel
             base_issue.line = parser.base_line
@@ -1052,7 +1098,7 @@ def audit_site(
                 item.tag,
                 exact_files,
                 lower_map,
-                base_dir=base_dir,
+                base_url=base_url,
                 base_is_external=base_is_external,
             )
             if status == "error" and issue is not None:
@@ -1153,7 +1199,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--inline-threshold-kb", type=int, default=INLINE_THRESHOLD_KB_DEFAULT)
     args = parser.parse_args(argv)
 
-    raw_dir = Path(os.path.abspath(args.directory))
+    raw_input = Path(args.directory)
+    try:
+        is_direct_symlink = raw_input.is_symlink()
+    except OSError:
+        is_direct_symlink = False
+    if is_direct_symlink:
+        raw_dir = raw_input.parent.resolve() / raw_input.name
+    else:
+        raw_dir = raw_input.resolve()
     detected_framework: str | None = None
     target_dir = raw_dir
     if args.detect:

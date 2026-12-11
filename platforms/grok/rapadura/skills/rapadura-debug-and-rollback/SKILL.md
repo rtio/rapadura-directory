@@ -47,12 +47,12 @@ Use this workflow when a live Rapadura hotsite (`https://<slug>.rapadura.space`)
      --json
    ```
 
-   Check the verdict (`candidate_healthier`, `live_healthier`, `both_healthy`, `both_degraded`, `incomplete_coverage`, `unverified_comparison`), route status/hash diffs, and assets that pass on the candidate while failing on live. Note that top-level unhashed `.css`/`.js`/images are cached for 1 week by clients whereas HTML answers `Cache-Control: no-cache`.
+   Check the verdict (`candidate_healthier`, `live_healthier`, `both_healthy`, `both_degraded`, `incomplete_coverage`, `unverified_comparison`), route status/hash diffs, and assets that pass on the candidate while failing on live. Reuse the same `--allow-origin 'https://example.com'` flag from step 1 if the live `--url` intentionally redirects to a custom domain (`--allow-origin` applies only to `--url`, never to `--compare`). Note that top-level unhashed `.css`/`.js`/images are cached for 1 week by clients whereas HTML answers `Cache-Control: no-cache`.
 
 4. **Preview, confirm, roll back, and re-verify live:**
    - Call `plan_change` for the candidate target version so the exact rollback plan is explicit.
    - Ask for **explicit user confirmation** naming the target site, current live version, and rollback version. Never roll back silently.
-   - Call `rollback_site` with a fresh `request_key`, poll `get_operation` to completion (`succeeded` without `held`), and re-run `verify_live_site.py` against all critical routes to prove the live site is healthy again:
+   - Call `rollback_site` with a fresh `request_key`, poll `get_operation` to completion (`succeeded` without `held`), and re-run `verify_live_site.py` against all critical routes (reusing the same `--allow-origin` flag if the live URL intentionally redirects to a custom domain) to prove the live site is healthy again:
 
    ```sh
    python3 '<skill-dir>/scripts/verify_live_site.py' \

@@ -20,7 +20,7 @@ import subprocess
 import sys
 import urllib.error
 import urllib.request
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import quote, urljoin, urlsplit, urlunsplit
 
 DEFAULT_TIMEOUT_SECONDS = 10.0
 MAX_REDIRECT_HOPS = 5
@@ -93,17 +93,52 @@ class RedirectValidation:
 
 
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
+    def http_error_302(self, req, fp, code, msg, headers):
+        return fp
+
+    http_error_300 = http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
 
 
 def _build_no_redirect_opener() -> urllib.request.OpenerDirector:
     return urllib.request.build_opener(_NoRedirectHandler())
 
 
+def _encode_netloc(netloc: str) -> str:
+    if not netloc:
+        return ""
+    userinfo, sep, hostport = netloc.rpartition("@")
+    if hostport.startswith("["):
+        host, close_bracket, rest = hostport.partition("]")
+        encoded_hostport = f"{host.lower()}{close_bracket}{rest}"
+    else:
+        host, colon, port = hostport.partition(":")
+        try:
+            host.encode("ascii")
+            encoded_host = host.lower()
+        except UnicodeEncodeError:
+            try:
+                encoded_host = host.encode("idna").decode("ascii").lower()
+            except UnicodeError as exc:
+                raise ValueError(f"Invalid hostname {host!r}: {exc}") from exc
+        encoded_hostport = f"{encoded_host}{colon}{port}"
+    return f"{userinfo}{sep}{encoded_hostport}" if sep else encoded_hostport
+
+
+def _encode_request_url(url: str) -> str:
+    parts = urlsplit(url)
+    path = quote(parts.path, safe="/:@!$&'()*+,;=-._~%")
+    query = quote(parts.query, safe="/?:@!$&'()*+,;=-._~%")
+    netloc = _encode_netloc(parts.netloc) if parts.netloc else ""
+    return urlunsplit((parts.scheme, netloc, path, query, ""))
+
+
 def _walk_site_exact_files(site_dir: Path) -> set[str]:
     exact: set[str] = set()
-    for dirpath, _, filenames in os.walk(site_dir, topdown=True, followlinks=False):
+
+    def _raise_walk_error(exc: OSError) -> None:
+        raise exc
+
+    for dirpath, _, filenames in os.walk(site_dir, topdown=True, followlinks=False, onerror=_raise_walk_error):
         dp = Path(dirpath)
         rel_dir = "" if dp == site_dir else dp.relative_to(site_dir).as_posix()
         for fname in filenames:
@@ -269,14 +304,14 @@ def validate_redirects_file(redirects_path: Path, site_dir: Path | None = None) 
         status_code = int(status_str)
         res.rules.append(RedirectRule(line=lineno, source=source, target=target, status=status_code))
 
-        if target == source:
+        if target.startswith("/") and parsed_target.path == source:
             res.errors.append(
                 Issue(code="redirect_self_loop", line=lineno, message=f"Self-redirect detected for {source!r}")
             )
             continue
 
         if target.startswith("/"):
-            local_edges[source] = (target, lineno)
+            local_edges[source] = (parsed_target.path, lineno)
 
     checked: set[str] = set()
     for start_node in sorted(local_edges):
@@ -341,8 +376,9 @@ def validate_redirects_file(redirects_path: Path, site_dir: Path | None = None) 
 
 
 def _single_probe(opener: urllib.request.OpenerDirector, url: str, timeout: float) -> tuple[int, dict[str, str], bytes]:
+    encoded_url = _encode_request_url(url)
     for method in ("HEAD", "GET"):
-        req = urllib.request.Request(url, method=method, headers={"User-Agent": "rapadura-check/0.1"})
+        req = urllib.request.Request(encoded_url, method=method, headers={"User-Agent": "rapadura-check/0.1"})
         try:
             with opener.open(req, timeout=timeout) as resp:
                 headers = {k.lower(): v for k, v in resp.headers.items()}
@@ -494,9 +530,12 @@ def _parse_txt_line(raw: str) -> str:
 
 
 def _lookup_txt_records(record_name: str, timeout: float) -> tuple[list[str] | None, str | None]:
-    """Query TXT records using `dig` or `nslookup`; returns (records, warning_code)."""
+    """Query TXT records using `dig` or `nslookup`; returns (records, error_or_warning_code)."""
+    tools_found = False
+
     dig_bin = shutil.which("dig")
     if dig_bin:
+        tools_found = True
         try:
             proc = subprocess.run(
                 [dig_bin, "+short", "+time=3", "+tries=1", "TXT", record_name],
@@ -508,11 +547,12 @@ def _lookup_txt_records(record_name: str, timeout: float) -> tuple[list[str] | N
             if proc.returncode == 0:
                 values = [_parse_txt_line(line) for line in proc.stdout.splitlines() if line.strip()]
                 return [v for v in values if v], None
-        except subprocess.SubprocessError:
+        except (subprocess.SubprocessError, OSError):
             pass
 
     ns_bin = shutil.which("nslookup")
     if ns_bin:
+        tools_found = True
         try:
             proc = subprocess.run(
                 [ns_bin, "-type=TXT", record_name],
@@ -521,18 +561,19 @@ def _lookup_txt_records(record_name: str, timeout: float) -> tuple[list[str] | N
                 timeout=timeout,
                 check=False,
             )
-            values: list[str] = []
-            for line in proc.stdout.splitlines():
-                if "text =" in line or "rapadura-verify=" in line:
-                    _, _, rhs = line.partition("text =")
-                    candidate = _parse_txt_line(rhs or line)
-                    if candidate:
-                        values.append(candidate)
-            return values, None
-        except subprocess.SubprocessError:
+            if proc.returncode == 0:
+                values: list[str] = []
+                for line in proc.stdout.splitlines():
+                    if "text =" in line or "rapadura-verify=" in line:
+                        _, _, rhs = line.partition("text =")
+                        candidate = _parse_txt_line(rhs or line)
+                        if candidate:
+                            values.append(candidate)
+                return values, None
+        except (subprocess.SubprocessError, OSError):
             pass
 
-    return None, "dns_tool_unavailable"
+    return None, "txt_lookup_failed" if tools_found else "dns_tool_unavailable"
 
 
 def check_custom_domain(
@@ -623,18 +664,23 @@ def check_custom_domain(
     txt_name = f"_rapadura-verify.{domain}"
     txt_values, txt_warn = _lookup_txt_records(txt_name, timeout)
     if txt_warn:
+        reason = (
+            "neither 'dig' nor 'nslookup' is available locally"
+            if txt_warn == "dns_tool_unavailable"
+            else "local DNS TXT query failed (dig/nslookup error or timeout)"
+        )
         if verify_token is not None:
             errors.append(
                 Issue(
                     code="verify_txt_unverified",
-                    message=f"Cannot verify requested TXT token for {txt_name}: neither 'dig' nor 'nslookup' is available locally",
+                    message=f"Cannot verify requested TXT token for {txt_name}: {reason}",
                 ).to_dict()
             )
         else:
             warnings.append(
                 Issue(
                     code=txt_warn,
-                    message=f"Neither 'dig' nor 'nslookup' available locally to verify TXT record {txt_name}",
+                    message=f"TXT lookup could not verify {txt_name}: {reason}",
                 ).to_dict()
             )
     elif verify_token is not None:
@@ -669,8 +715,10 @@ def check_custom_domain(
                 tls_ok = True
             loc = headers.get("location", "").strip()
             hops.append({"url": curr_url, "status": status, "location": loc})
-            if status in (301, 302, 303, 307, 308):
+            if status in (300, 301, 302, 303, 307, 308):
                 if not loc:
+                    if status == 300:
+                        break
                     errors.append(
                         Issue(
                             code="https_redirect_missing_location",
@@ -689,7 +737,8 @@ def check_custom_domain(
                 try:
                     next_url = urljoin(curr_url, loc)
                     next_parts = urlsplit(next_url)
-                except ValueError as exc:
+                    encoded_next_url = _encode_request_url(next_url)
+                except (ValueError, UnicodeError) as exc:
                     errors.append(
                         Issue(
                             code="https_invalid_redirect_location",
@@ -705,7 +754,7 @@ def check_custom_domain(
                         ).to_dict()
                     )
                     break
-                curr_url = next_url
+                curr_url = encoded_next_url
                 continue
             if status >= 400:
                 warnings.append(
@@ -715,7 +764,7 @@ def check_custom_domain(
                     ).to_dict()
                 )
             break
-        except (urllib.error.URLError, http.client.HTTPException, ssl.SSLError, OSError) as exc:
+        except (urllib.error.URLError, http.client.HTTPException, ssl.SSLError, OSError, ValueError, UnicodeError) as exc:
             errors.append(
                 Issue(
                     code="https_probe_failed",
