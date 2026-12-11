@@ -1019,6 +1019,17 @@ def _validate_ace_label(label: str) -> str:
     return "unvalidated"
 
 
+def _unvalidated_idn_base_issue(decoded_host: str) -> AuditIssue:
+    return AuditIssue(
+        code="unvalidated_idn_base_host",
+        message=(
+            f"Cannot validate non-ASCII or Punycode <base href> host {decoded_host!r} without browser UTS #46 "
+            "non-transitional IDNA tables; dependent relative link checks under this base are incomplete"
+            "—verify host validity and relative URLs in a browser before deploying"
+        ),
+    )
+
+
 def _validate_http_authority(
     parsed_parts: SplitResult,
     base_href: str,
@@ -1061,6 +1072,9 @@ def _validate_http_authority(
     if normalized_host is None:
         return doc_url, False, AuditIssue(code="malformed_url", message=f"Malformed <base href> {base_href!r}: invalid host")
     lowered_host = normalized_host.lower()
+    used_fallback_mapping = (not decoded_host.isascii()) and any(
+        _uts46_ascii_fallback(ord(ch)) is not None for ch in decoded_host
+    )
     if _ends_in_a_number(lowered_host):
         ipv4_addr = _parse_whatwg_ipv4(lowered_host)
         if ipv4_addr is None:
@@ -1070,9 +1084,11 @@ def _validate_http_authority(
                 code="localhost_reference",
                 message=f"<base href> points to local host ({base_href!r}), which will fail in production",
             )
+        if used_fallback_mapping:
+            return doc_url, True, _unvalidated_idn_base_issue(decoded_host)
         return doc_url, True, None
+    has_unvalidated_ace = False
     if not decoded_host.isascii():
-        has_unvalidated_ace = False
         for label in lowered_host.split("."):
             if not label:
                 continue
@@ -1093,24 +1109,13 @@ def _validate_http_authority(
                         message=f"Malformed <base href> {base_href!r}: invalid leading combining mark in host label",
                     ),
                 )
-        if not lowered_host.isascii() or has_unvalidated_ace:
-            return (
-                doc_url,
-                True,
-                AuditIssue(
-                    code="unvalidated_idn_base_host",
-                    message=(
-                        f"Cannot validate non-ASCII or Punycode <base href> host {decoded_host!r} without browser UTS #46 "
-                        "non-transitional IDNA tables; dependent relative link checks under this base are incomplete"
-                        "—verify host validity and relative URLs in a browser before deploying"
-                    ),
-                ),
-            )
     if lowered_host in LOCALHOST_HOSTS or lowered_host == "localhost.":
         return doc_url, True, AuditIssue(
             code="localhost_reference",
             message=f"<base href> points to local host ({base_href!r}), which will fail in production",
         )
+    if not decoded_host.isascii() and (not lowered_host.isascii() or has_unvalidated_ace or used_fallback_mapping):
+        return doc_url, True, _unvalidated_idn_base_issue(decoded_host)
     return doc_url, True, None
 
 

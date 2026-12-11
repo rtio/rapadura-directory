@@ -1078,6 +1078,9 @@ class PreflightScriptTests(unittest.TestCase):
                 "https://café.xn--9c%F0%9C%B3%96.example/assets/",
                 "https://café.xn--9c\U0003ff00a.example/assets/",
                 "https://café.xn---9ca.example/assets/",
+                "https://ca&#xA7F1;e.example/assets/",
+                "https://\U0001ccd6.example/assets/",
+                "https://\U0001ccf1.\U0001ccf2.\U0001ccf3.\U0001ccf4/assets/",
             ):
                 (tab_auth / "index.html").write_text(
                     f'<!doctype html><base href="{idn_base}"><script src="app.js"></script>',
@@ -1166,6 +1169,7 @@ class PreflightScriptTests(unittest.TestCase):
                 "https://café.xn--9c%F0%9C%B3%96_a.example/",
                 "https://café.xn--9c_%F0%9C%B3%96.example/",
                 "https://café.xn--9c\U0003ff00_.example/",
+                "https://\U0001ccf2\U0001ccf5\U0001ccf6.1.1.1/",
             ):
                 (tab_auth / "index.html").write_text(
                     f'<!doctype html><base href="{bad_host_base}"><script src="app.js"></script>',
