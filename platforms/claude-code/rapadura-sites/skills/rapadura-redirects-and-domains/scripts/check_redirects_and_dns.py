@@ -26,6 +26,17 @@ DEFAULT_TIMEOUT_SECONDS = 10.0
 MAX_REDIRECT_HOPS = 5
 DIG_STATUS_RE = re.compile(r"status:\s*([A-Z]+)")
 DIG_TXT_ANSWER_RE = re.compile(r"^\S+\s+\d+\s+(?:IN\s+)?TXT\s+(.+)$", re.IGNORECASE)
+NSLOOKUP_ERROR_LINE_RE = re.compile(
+    r"^\s*(?:"
+    r"\*{2,3}\s+.*?(?:can't find .*?:\s*(?:SERVFAIL|REFUSED|FORMERR|NOTIMP|SERVER FAILED|QUERY REFUSED)|timed[\s-]out)"
+    r"|;;\s*(?:connection timed out|communications error|no servers could be reached|timed out|got\s+(?:SERVFAIL|REFUSED|FORMERR|NOTIMP)\s+reply\b)"
+    r"|DNS request timed out\b"
+    r"|timed out\b"
+    r"|no servers could be reached\b"
+    r"|server can't find .*?:\s*(?:SERVFAIL|REFUSED|FORMERR|NOTIMP)\b"
+    r")",
+    re.IGNORECASE,
+)
 
 STATIC_ASSET_EXTENSIONS = {
     ".css",
@@ -584,11 +595,13 @@ def _lookup_txt_records(record_name: str, timeout: float) -> tuple[list[str] | N
                 timeout=timeout,
                 check=False,
             )
-            combined_out = (proc.stdout + "\n" + proc.stderr).upper()
-            has_query_error = any(
-                marker in combined_out
-                for marker in ("SERVFAIL", "REFUSED", "TIMED OUT", "NO SERVERS COULD BE REACHED")
-            )
+            stdout_diag_lines = [
+                line
+                for line in proc.stdout.splitlines()
+                if "text =" not in line.lower() and not line.lstrip().startswith('"')
+            ]
+            diag_lines = [*stdout_diag_lines, *proc.stderr.splitlines()]
+            has_query_error = any(NSLOOKUP_ERROR_LINE_RE.search(line) for line in diag_lines)
             if proc.returncode == 0 and not has_query_error:
                 values = []
                 for line in proc.stdout.splitlines():

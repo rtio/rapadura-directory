@@ -9,6 +9,7 @@ import hashlib
 import http.client
 from html.parser import HTMLParser
 import json
+import math
 import re
 import sys
 import urllib.error
@@ -26,6 +27,9 @@ HTML_WHITESPACE_STRIP = " \t\n\f\r"
 SRCSET_WIDTH_RE = re.compile(r"^[0-9]+w$")
 SRCSET_DENSITY_RE = re.compile(r"^(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?x$")
 SRCSET_HEIGHT_RE = re.compile(r"^[0-9]+h$")
+HTML_SNIFF_PREFIXES = (b"<!doctype", b"<html")
+MAX_HTML_SNIFF_LEN = max(len(prefix) for prefix in HTML_SNIFF_PREFIXES)
+PERCENT_HEX_RE = re.compile(r"%[0-9a-fA-F]{2}")
 
 NON_HTML_EXTENSION_KINDS: dict[str, str] = {
     ".css": "css",
@@ -74,15 +78,16 @@ def _srcset_descriptors_valid(descriptor_str: str) -> bool:
     has_x = False
     has_h = False
     for tok in tokens:
-        if SRCSET_WIDTH_RE.match(tok) and int(tok[:-1]) > 0:
+        if SRCSET_WIDTH_RE.match(tok) and bool(tok[:-1].strip("0")):
             if has_w or has_x:
                 return False
             has_w = True
-        elif SRCSET_DENSITY_RE.match(tok) and float(tok[:-1]) > 0:
-            if has_w or has_x or has_h:
+        elif SRCSET_DENSITY_RE.match(tok):
+            density = float(tok[:-1])
+            if not (density > 0 and math.isfinite(density)) or has_w or has_x or has_h:
                 return False
             has_x = True
-        elif SRCSET_HEIGHT_RE.match(tok) and int(tok[:-1]) > 0:
+        elif SRCSET_HEIGHT_RE.match(tok) and bool(tok[:-1].strip("0")):
             if has_h or has_x:
                 return False
             has_h = True
@@ -221,6 +226,21 @@ class _RedirectLimitError(Exception):
         self.target_url = target_url
 
 
+class _TruncatedResponseError(http.client.IncompleteRead):
+    def __init__(self, bytes_read: int, expected_length: int) -> None:
+        remaining = max(0, expected_length - bytes_read) if bytes_read < expected_length else None
+        super().__init__(b"", remaining)
+        self.bytes_read = bytes_read
+        self.expected_length = expected_length
+
+    def __repr__(self) -> str:
+        if self.bytes_read < self.expected_length:
+            return f"IncompleteRead({self.bytes_read} bytes read, {self.expected_length - self.bytes_read} more expected)"
+        return f"IncompleteRead({self.bytes_read} bytes read, expected {self.expected_length})"
+
+    __str__ = __repr__
+
+
 @dataclass
 class _FetchResult:
     status: int
@@ -300,13 +320,62 @@ def _encode_request_url(url: str, *, encoding: str = "utf-8") -> str:
     return urlunsplit((parts.scheme, netloc, path, query, ""))
 
 
-def _read_response_stream(fp, content_type: str, *, capture_html: bool) -> tuple[str, int, bytes, bool]:
+def _canonical_request_path(raw_url_or_path: str) -> str:
+    encoded = _encode_request_url(raw_url_or_path)
+    parts = urlsplit(encoded)
+    path = PERCENT_HEX_RE.sub(lambda m: m.group(0).upper(), parts.path or "/")
+    query = PERCENT_HEX_RE.sub(lambda m: m.group(0).upper(), parts.query)
+    return f"{path}?{query}" if query else path
+
+
+def _asset_compare_key(asset: dict[str, object]) -> str:
+    req_path = asset.get("request_path")
+    if isinstance(req_path, str) and req_path:
+        return req_path
+    display_path = str(asset.get("path", ""))
+    try:
+        return _canonical_request_path(display_path)
+    except ValueError:
+        return display_path
+
+
+def _read_response_stream(
+    fp,
+    content_type: str,
+    *,
+    status: int = 200,
+    headers: dict[str, str] | None = None,
+    capture_html: bool,
+) -> tuple[str, int, bytes, bool]:
     digest = hashlib.sha256()
     total_bytes = 0
     html_chunks: list[bytes] = []
     html_bytes = 0
     html_truncated = False
-    is_html: bool | None = None
+
+    # Inspect declared Content-Length before reading, since HTTPResponse.read(amt) decrements length.
+    expected_length: int | None = None
+    is_bodyless = (100 <= status < 200) or status in (204, 304)
+    http_resp = fp if isinstance(fp, http.client.HTTPResponse) else getattr(fp, "fp", None)
+    if not isinstance(http_resp, http.client.HTTPResponse):
+        http_resp = None
+    if not is_bodyless:
+        if http_resp is not None:
+            if not getattr(http_resp, "chunked", False) and isinstance(http_resp.length, int) and http_resp.length >= 0:
+                expected_length = http_resp.length
+        elif headers is not None and "transfer-encoding" not in headers:
+            cl_raw = headers.get("content-length", "").strip()
+            if cl_raw and len(cl_raw) <= 20 and cl_raw.isascii() and cl_raw.isdigit():
+                expected_length = int(cl_raw)
+
+    if not capture_html:
+        is_html: bool | None = False
+    elif "html" in content_type.lower():
+        is_html = True
+    else:
+        is_html = None
+    sniff_non_ws = bytearray()
+    sniff_exhausted = False
 
     while True:
         chunk = fp.read(ROUTE_STREAM_CHUNK_BYTES)
@@ -314,12 +383,38 @@ def _read_response_stream(fp, content_type: str, *, capture_html: bool) -> tuple
             break
         digest.update(chunk)
         total_bytes += len(chunk)
-        if is_html is None:
-            is_html = capture_html and (
-                "html" in content_type.lower()
-                or chunk.lstrip()[:64].lower().startswith((b"<!doctype", b"<html"))
-            )
-        if is_html:
+        if is_html is None and not sniff_exhausted:
+            if html_bytes < MAX_HTML_INSPECT_BYTES:
+                remaining = MAX_HTML_INSPECT_BYTES - html_bytes
+                take = chunk[:remaining]
+                html_chunks.append(take)
+                html_bytes += len(take)
+                if not sniff_non_ws:
+                    stripped = take.lstrip()
+                    if stripped:
+                        sniff_non_ws.extend(stripped[:MAX_HTML_SNIFF_LEN])
+                elif len(sniff_non_ws) < MAX_HTML_SNIFF_LEN:
+                    sniff_non_ws.extend(take[: MAX_HTML_SNIFF_LEN - len(sniff_non_ws)])
+                sniff_lower = bytes(sniff_non_ws).lower()
+                if any(sniff_lower.startswith(prefix) for prefix in HTML_SNIFF_PREFIXES):
+                    is_html = True
+                    if len(take) < len(chunk):
+                        html_truncated = True
+                elif sniff_lower and not any(prefix.startswith(sniff_lower) for prefix in HTML_SNIFF_PREFIXES):
+                    is_html = False
+                    html_chunks.clear()
+                    html_bytes = 0
+                elif len(take) < len(chunk):
+                    html_truncated = True
+                    sniff_exhausted = True
+                    html_chunks.clear()
+                    html_bytes = 0
+            else:
+                html_truncated = True
+                sniff_exhausted = True
+                html_chunks.clear()
+                html_bytes = 0
+        elif is_html is True:
             if html_bytes < MAX_HTML_INSPECT_BYTES:
                 remaining = MAX_HTML_INSPECT_BYTES - html_bytes
                 take = chunk[:remaining]
@@ -330,7 +425,10 @@ def _read_response_stream(fp, content_type: str, *, capture_html: bool) -> tuple
             else:
                 html_truncated = True
 
-    return digest.hexdigest()[:12], total_bytes, b"".join(html_chunks), html_truncated
+    if expected_length is not None and total_bytes != expected_length:
+        raise _TruncatedResponseError(total_bytes, expected_length)
+
+    return digest.hexdigest()[:12], total_bytes, (b"".join(html_chunks) if is_html else b""), html_truncated
 
 
 def _fetch(
@@ -359,6 +457,8 @@ def _fetch(
                     sha, num_bytes, html_body, html_truncated = _read_response_stream(
                         resp,
                         headers.get("content-type", ""),
+                        status=status,
+                        headers=headers,
                         capture_html=(200 <= status < 300),
                     )
                 else:
@@ -373,6 +473,8 @@ def _fetch(
                     sha, num_bytes, html_body, html_truncated = _read_response_stream(
                         err,
                         headers.get("content-type", ""),
+                        status=status,
+                        headers=headers,
                         capture_html=False,
                     )
                 else:
@@ -480,7 +582,7 @@ def inspect_site_url(
             ordered_routes.append(route)
 
     route_results: list[dict[str, object]] = []
-    discovered_assets: list[tuple[str, str]] = []
+    discovered_assets: list[tuple[str, str, str]] = []
     seen_assets: set[str] = set()
     errors: list[dict[str, object]] = []
     fatal_transport_error: str | None = None
@@ -618,11 +720,11 @@ def inspect_site_url(
                     continue
                 if asset_origin != final_origin:
                     continue
-                req_parts = urlsplit(encoded_asset_url)
-                canonical_key = f"{asset_origin}{req_parts.path or '/'}" + (f"?{req_parts.query}" if req_parts.query else "")
+                req_rel_asset = _canonical_request_path(encoded_asset_url)
+                canonical_key = f"{asset_origin}{req_rel_asset}"
                 if canonical_key not in seen_assets:
                     seen_assets.add(canonical_key)
-                    discovered_assets.append((abs_asset, asset_kind))
+                    discovered_assets.append((abs_asset, req_rel_asset, asset_kind))
 
         ok = 200 <= status < 300
         if not ok:
@@ -653,7 +755,7 @@ def inspect_site_url(
         )
 
     asset_results: list[dict[str, object]] = []
-    for asset_url, asset_kind in discovered_assets[:max_assets]:
+    for asset_url, req_rel_asset, asset_kind in discovered_assets[:max_assets]:
         a_parts = urlsplit(asset_url)
         asset_origin = _origin_key_from_parts(a_parts)
         rel_asset = (a_parts.path or "/") + (f"?{a_parts.query}" if a_parts.query else "")
@@ -680,6 +782,7 @@ def inspect_site_url(
             asset_results.append(
                 {
                     "path": rel_asset,
+                    "request_path": req_rel_asset,
                     "origin": asset_origin,
                     "kind": asset_kind,
                     "url": asset_url,
@@ -707,6 +810,7 @@ def inspect_site_url(
             asset_results.append(
                 {
                     "path": rel_asset,
+                    "request_path": req_rel_asset,
                     "origin": asset_origin,
                     "kind": asset_kind,
                     "url": asset_url,
@@ -731,6 +835,7 @@ def inspect_site_url(
             asset_results.append(
                 {
                     "path": rel_asset,
+                    "request_path": req_rel_asset,
                     "origin": asset_origin,
                     "kind": asset_kind,
                     "url": asset_url,
@@ -745,6 +850,7 @@ def inspect_site_url(
             asset_results.append(
                 {
                     "path": rel_asset,
+                    "request_path": req_rel_asset,
                     "origin": asset_origin,
                     "kind": asset_kind,
                     "url": asset_url,
@@ -771,6 +877,7 @@ def inspect_site_url(
             asset_results.append(
                 {
                     "path": rel_asset,
+                    "request_path": req_rel_asset,
                     "origin": asset_origin,
                     "kind": asset_kind,
                     "url": asset_url,
@@ -804,6 +911,7 @@ def inspect_site_url(
         asset_results.append(
             {
                 "path": rel_asset,
+                "request_path": req_rel_asset,
                 "origin": asset_origin,
                 "kind": asset_kind,
                 "url": asset_url,
@@ -893,36 +1001,36 @@ def compare_sites(live: dict[str, object], candidate: dict[str, object]) -> dict
             }
         )
 
-    live_assets_by_path: dict[str, list[dict[str, object]]] = {}
+    live_assets_by_key: dict[str, list[dict[str, object]]] = {}
     for a in live["assets"]:  # type: ignore[index]
-        live_assets_by_path.setdefault(str(a["path"]), []).append(a)
-    cand_assets_by_path: dict[str, list[dict[str, object]]] = {}
+        live_assets_by_key.setdefault(_asset_compare_key(a), []).append(a)
+    cand_assets_by_key: dict[str, list[dict[str, object]]] = {}
     for a in candidate["assets"]:  # type: ignore[index]
-        cand_assets_by_path.setdefault(str(a["path"]), []).append(a)
+        cand_assets_by_key.setdefault(_asset_compare_key(a), []).append(a)
     uncomparable_assets = sorted(
-        {str(a["path"]) for a in live["assets"] if a.get("unverified_origin")}  # type: ignore[index]
-        | {str(a["path"]) for a in candidate["assets"] if a.get("unverified_origin")}  # type: ignore[index]
+        {_asset_compare_key(a) for a in live["assets"] if a.get("unverified_origin")}  # type: ignore[index]
+        | {_asset_compare_key(a) for a in candidate["assets"] if a.get("unverified_origin")}  # type: ignore[index]
     )
 
-    all_asset_paths = sorted(set(live_assets_by_path) | set(cand_assets_by_path))
+    all_asset_keys = sorted(set(live_assets_by_key) | set(cand_assets_by_key))
     ambiguous_asset_paths: list[str] = []
     broken_on_live_ok_on_candidate: list[str] = []
     ok_on_live_broken_on_candidate: list[str] = []
 
-    for path in all_asset_paths:
-        la_list = live_assets_by_path.get(path, [])
-        ca_list = cand_assets_by_path.get(path, [])
+    for asset_key in all_asset_keys:
+        la_list = live_assets_by_key.get(asset_key, [])
+        ca_list = cand_assets_by_key.get(asset_key, [])
         if len(la_list) > 1 or len(ca_list) > 1:
-            ambiguous_asset_paths.append(path)
+            ambiguous_asset_paths.append(asset_key)
             continue
         if len(la_list) == 1 and len(ca_list) == 1:
             la, ca = la_list[0], ca_list[0]
             if la.get("unverified_origin") or ca.get("unverified_origin"):
                 continue
             if not la.get("ok") and ca.get("ok"):
-                broken_on_live_ok_on_candidate.append(path)
+                broken_on_live_ok_on_candidate.append(asset_key)
             elif la.get("ok") and not ca.get("ok"):
-                ok_on_live_broken_on_candidate.append(path)
+                ok_on_live_broken_on_candidate.append(asset_key)
 
     live_err_count = len(live["errors"])  # type: ignore[arg-type]
     cand_err_count = len(candidate["errors"])  # type: ignore[arg-type]

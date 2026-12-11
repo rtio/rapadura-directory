@@ -8,6 +8,7 @@ import codecs
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 import json
+import math
 import os
 from pathlib import Path
 import posixpath
@@ -15,7 +16,7 @@ import re
 import shlex
 import stat
 import sys
-from urllib.parse import quote, unquote, urljoin, urlsplit
+from urllib.parse import quote, unquote, urljoin, urlsplit, urlunsplit
 
 MAX_FILES_DEFAULT = 20000
 MAX_FILE_MB_DEFAULT = 100
@@ -183,6 +184,20 @@ SKIP_URI_SCHEMES = {
     "sms",
 }
 
+IGNORED_BASE_SCHEMES = {
+    "data",
+    "javascript",
+}
+
+SINGLE_DOT_SEGMENTS = {".", "%2e"}
+DOUBLE_DOT_SEGMENTS = {"..", ".%2e", "%2e.", "%2e%2e"}
+
+HTML_ASCII_WHITESPACE = frozenset(" \t\n\f\r")
+HTML_WHITESPACE_STRIP = " \t\n\f\r"
+SRCSET_WIDTH_RE = re.compile(r"^[0-9]+w$")
+SRCSET_DENSITY_RE = re.compile(r"^(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?x$")
+SRCSET_HEIGHT_RE = re.compile(r"^[0-9]+h$")
+
 GENERATOR_MARKERS: tuple[tuple[str, tuple[str, ...], str], ...] = (
     ("Vite", ("vite.config.ts", "vite.config.js", "vite.config.mjs", "vite.config.cjs", "vite.config.mts"), "dist"),
     ("Astro", ("astro.config.mjs", "astro.config.ts", "astro.config.js", "astro.config.mts"), "dist"),
@@ -266,6 +281,96 @@ class _LinkExtractor(HTMLParser):
             val = attr_map.get(attr_name)
             if val is not None:
                 self.refs.append(HtmlRef(tag=tag_lower, attr=attr_name, value=val, line=line))
+        if tag_lower in ("img", "source"):
+            srcset_raw = attr_map.get("srcset")
+            if srcset_raw:
+                for candidate in _parse_srcset(srcset_raw.strip(HTML_WHITESPACE_STRIP)):
+                    self.refs.append(HtmlRef(tag=tag_lower, attr="srcset", value=candidate, line=line))
+
+
+def _split_ascii_whitespace(text: str) -> list[str]:
+    tokens: list[str] = []
+    start: int | None = None
+    for idx, ch in enumerate(text):
+        if ch in HTML_ASCII_WHITESPACE:
+            if start is not None:
+                tokens.append(text[start:idx])
+                start = None
+        elif start is None:
+            start = idx
+    if start is not None:
+        tokens.append(text[start:])
+    return tokens
+
+
+def _srcset_descriptors_valid(descriptor_str: str) -> bool:
+    tokens = _split_ascii_whitespace(descriptor_str)
+    if not tokens:
+        return True
+    has_w = False
+    has_x = False
+    has_h = False
+    for tok in tokens:
+        if SRCSET_WIDTH_RE.match(tok) and bool(tok[:-1].strip("0")):
+            if has_w or has_x:
+                return False
+            has_w = True
+        elif SRCSET_DENSITY_RE.match(tok):
+            density = float(tok[:-1])
+            if not (density > 0 and math.isfinite(density)) or has_w or has_x or has_h:
+                return False
+            has_x = True
+        elif SRCSET_HEIGHT_RE.match(tok) and bool(tok[:-1].strip("0")):
+            if has_h or has_x:
+                return False
+            has_h = True
+        else:
+            return False
+    if has_h and not has_w:
+        return False
+    return True
+
+
+def _parse_srcset(srcset_value: str) -> list[str]:
+    """Parse WHATWG srcset attribute values respecting ASCII whitespace, commas, and valid descriptors."""
+    urls: list[str] = []
+    n = len(srcset_value)
+    idx = 0
+    while idx < n:
+        while idx < n and (srcset_value[idx] in HTML_ASCII_WHITESPACE or srcset_value[idx] == ","):
+            idx += 1
+        if idx >= n:
+            break
+        url_start = idx
+        while idx < n and srcset_value[idx] not in HTML_ASCII_WHITESPACE:
+            idx += 1
+        url_token = srcset_value[url_start:idx]
+        descriptor_str = ""
+        if url_token.endswith(","):
+            url_token = url_token.rstrip(",")
+        else:
+            desc_start = idx
+            paren_depth = 0
+            while idx < n:
+                ch = srcset_value[idx]
+                if ch == "(":
+                    paren_depth += 1
+                elif ch == ")" and paren_depth > 0:
+                    paren_depth -= 1
+                elif ch == "," and paren_depth == 0:
+                    descriptor_str = srcset_value[desc_start:idx]
+                    idx += 1
+                    break
+                idx += 1
+            else:
+                descriptor_str = srcset_value[desc_start:]
+        if (
+            url_token
+            and not url_token.lower().startswith("data:")
+            and _srcset_descriptors_valid(descriptor_str)
+        ):
+            urls.append(url_token)
+    return urls
 
 
 @dataclass
@@ -605,6 +710,36 @@ def _scan_file_secrets(
         return False
 
 
+def _safe_display_path(rel_path: str) -> str:
+    try:
+        rel_path.encode("utf-8")
+        return rel_path
+    except UnicodeEncodeError:
+        try:
+            return os.fsencode(rel_path).decode("utf-8", errors="backslashreplace")
+        except UnicodeEncodeError:
+            return rel_path.encode("utf-8", errors="backslashreplace").decode("ascii")
+
+
+def _normalize_encoded_dot_segments(path: str) -> str:
+    if "%" not in path:
+        return path
+    segs = path.split("/")
+    changed = False
+    out: list[str] = []
+    for seg in segs:
+        seg_lower = seg.lower()
+        if seg_lower in SINGLE_DOT_SEGMENTS:
+            out.append(".")
+            changed = True
+        elif seg_lower in DOUBLE_DOT_SEGMENTS:
+            out.append("..")
+            changed = True
+        else:
+            out.append(seg)
+    return "/".join(out) if changed else path
+
+
 def _doc_url_for_rel_path(html_rel: str) -> str:
     return f"{SYNTHETIC_SITE_ORIGIN}/{quote(html_rel, safe='/')}"
 
@@ -623,10 +758,13 @@ def _resolve_document_base(base_href: str | None, html_rel: str) -> tuple[str, b
     except ValueError as exc:
         return doc_url, False, AuditIssue(code="malformed_url", message=f"Malformed <base href> {base_href!r}: {exc}")
 
-    if parts.scheme and parts.scheme.lower() in SKIP_URI_SCHEMES:
+    scheme_lower = parts.scheme.lower()
+    if scheme_lower in IGNORED_BASE_SCHEMES:
         return doc_url, False, None
 
-    if parts.scheme or parts.netloc:
+    if scheme_lower in ("http", "https"):
+        if not parts.netloc:
+            return doc_url, False, AuditIssue(code="malformed_url", message=f"Malformed <base href> {base_href!r}: missing host")
         host = (parts.hostname or "").lower()
         if host in LOCALHOST_HOSTS:
             return doc_url, True, AuditIssue(
@@ -635,7 +773,27 @@ def _resolve_document_base(base_href: str | None, html_rel: str) -> tuple[str, b
             )
         return doc_url, True, None
 
-    path_only = parts.path
+    if parts.scheme:
+        if parts.netloc:
+            host = (parts.hostname or "").lower()
+            if host in LOCALHOST_HOSTS:
+                return doc_url, True, AuditIssue(
+                    code="localhost_reference",
+                    message=f"<base href> points to local host ({base_href!r}), which will fail in production",
+                )
+            return doc_url, True, None
+        return trimmed, False, None
+
+    if parts.netloc:
+        host = (parts.hostname or "").lower()
+        if host in LOCALHOST_HOSTS:
+            return doc_url, True, AuditIssue(
+                code="localhost_reference",
+                message=f"<base href> points to local host ({base_href!r}), which will fail in production",
+            )
+        return doc_url, True, None
+
+    path_only = _normalize_encoded_dot_segments(parts.path)
     if path_only:
         if path_only.startswith("/"):
             raw_parts = [seg for seg in path_only.split("/") if seg and seg != "."]
@@ -665,8 +823,9 @@ def _resolve_document_base(base_href: str | None, html_rel: str) -> tuple[str, b
                 else:
                     depth += 1
 
+    join_target = trimmed if path_only == parts.path else urlunsplit((parts.scheme, parts.netloc, path_only, parts.query, parts.fragment))
     try:
-        resolved_base_url = urljoin(doc_url, trimmed)
+        resolved_base_url = urljoin(doc_url, join_target)
         urlsplit(resolved_base_url)
     except ValueError as exc:
         return doc_url, False, AuditIssue(code="malformed_url", message=f"Malformed <base href> {base_href!r}: {exc}")
@@ -725,10 +884,38 @@ def _normalize_candidate_paths(
 
     doc_url = _doc_url_for_rel_path(html_rel)
     effective_base_url = base_url or doc_url
-    doc_path = urlsplit(doc_url).path
-    base_parts = urlsplit(effective_base_url)
+    try:
+        base_parts = urlsplit(effective_base_url)
+    except ValueError as exc:
+        return "error", AuditIssue(
+            code="malformed_url",
+            message=f"Malformed <base href> {effective_base_url!r}: {exc}",
+        )
 
-    path_only = parts.path
+    if base_parts.scheme.lower() not in ("http", "https") or not base_parts.netloc:
+        if not parts.path and not parts.query:
+            return "skip", None
+        return "error", AuditIssue(
+            code="unresolvable_opaque_base",
+            message=f"Reference {ref!r} cannot resolve against opaque <base href> {effective_base_url!r}",
+        )
+
+    norm_base_path = _normalize_encoded_dot_segments(base_parts.path)
+    if norm_base_path != base_parts.path:
+        try:
+            effective_base_url = urljoin(
+                doc_url,
+                urlunsplit((base_parts.scheme, base_parts.netloc, norm_base_path, base_parts.query, base_parts.fragment)),
+            )
+            base_parts = urlsplit(effective_base_url)
+        except ValueError as exc:
+            return "error", AuditIssue(
+                code="malformed_url",
+                message=f"Malformed <base href> {effective_base_url!r}: {exc}",
+            )
+
+    doc_path = urlsplit(doc_url).path
+    path_only = _normalize_encoded_dot_segments(parts.path)
     if not path_only:
         if base_parts.path == doc_path:
             return "skip", None
@@ -762,8 +949,9 @@ def _normalize_candidate_paths(
                         )
                 else:
                     depth += 1
+        join_target = ref if path_only == parts.path else urlunsplit((parts.scheme, parts.netloc, path_only, parts.query, parts.fragment))
         try:
-            resolved_parts = urlsplit(urljoin(effective_base_url, ref))
+            resolved_parts = urlsplit(urljoin(effective_base_url, join_target))
         except ValueError as exc:
             return "error", AuditIssue(
                 code="malformed_url",
@@ -834,12 +1022,14 @@ def audit_site(
     errors: list[AuditIssue] = []
     warnings: list[AuditIssue] = []
 
+    display_site_dir = _safe_display_path(str(site_dir))
+
     if site_dir.is_symlink():
-        msg = f"Site root must not be a symlink: {site_dir}"
-        errors.append(AuditIssue(code="symlink_forbidden", path=str(site_dir), message="Site root must not be a symlink"))
+        msg = f"Site root must not be a symlink: {display_site_dir}"
+        errors.append(AuditIssue(code="symlink_forbidden", path=display_site_dir, message="Site root must not be a symlink"))
         return {
             "ok": False,
-            "site_dir": str(site_dir),
+            "site_dir": display_site_dir,
             "detected_framework": detected_framework,
             "summary": {"file_count": 0, "total_bytes": 0, "binary_count": 0},
             "transport_recommendation": {"mode": "unavailable", "reason": msg},
@@ -848,13 +1038,13 @@ def audit_site(
         }
 
     if not site_dir.exists() or not site_dir.is_dir():
-        msg = f"Static site directory not found: {site_dir}"
+        msg = f"Static site directory not found: {display_site_dir}"
         if detected_framework:
             msg += f" (detected {detected_framework}; run your build command first)"
-        errors.append(AuditIssue(code="missing_directory", message=msg, path=str(site_dir)))
+        errors.append(AuditIssue(code="missing_directory", message=msg, path=display_site_dir))
         return {
             "ok": False,
-            "site_dir": str(site_dir),
+            "site_dir": display_site_dir,
             "detected_framework": detected_framework,
             "summary": {"file_count": 0, "total_bytes": 0, "binary_count": 0},
             "transport_recommendation": {"mode": "unavailable", "reason": msg},
@@ -882,11 +1072,12 @@ def audit_site(
             rel_bad = Path(bad_path).relative_to(site_dir).as_posix() if bad_path else ""
         except ValueError:
             rel_bad = bad_path
+        safe_bad = _safe_display_path(rel_bad) if rel_bad else display_site_dir
         errors.append(
             AuditIssue(
                 code="unreadable_directory",
-                path=rel_bad or str(site_dir),
-                message=f"Could not inspect directory '{rel_bad or site_dir}': {exc}",
+                path=safe_bad,
+                message=f"Could not inspect directory '{safe_bad}': {exc}",
             )
         )
 
@@ -898,15 +1089,16 @@ def audit_site(
         for dname in sorted(dirnames):
             child_dir = dir_p / dname
             rel_child = f"{rel_dir}/{dname}" if rel_dir else dname
+            display_child = _safe_display_path(rel_child)
             if child_dir.is_symlink():
-                errors.append(AuditIssue(code="symlink_forbidden", path=rel_child, message=f"Symlink directory forbidden: {rel_child}"))
+                errors.append(AuditIssue(code="symlink_forbidden", path=display_child, message=f"Symlink directory forbidden: {display_child}"))
                 continue
             if dname in FORBIDDEN_REPO_DIRS:
                 errors.append(
                     AuditIssue(
                         code="forbidden_directory",
-                        path=rel_child,
-                        message=f"Repository or dependency directory '{dname}' must not be published",
+                        path=display_child,
+                        message=f"Repository or dependency directory '{_safe_display_path(dname)}' must not be published",
                     )
                 )
                 continue
@@ -916,26 +1108,32 @@ def audit_site(
         for fname in sorted(filenames):
             file_p = dir_p / fname
             rel_file = f"{rel_dir}/{fname}" if rel_dir else fname
+            display_rel = _safe_display_path(rel_file)
+            try:
+                rel_file.encode("utf-8")
+                has_valid_utf8_name = True
+            except UnicodeEncodeError:
+                has_valid_utf8_name = False
             try:
                 st = os.lstat(file_p)
             except OSError as exc:
                 errors.append(
                     AuditIssue(
                         code="unreadable_file_metadata",
-                        path=rel_file,
-                        message=f"Could not inspect file '{rel_file}': {exc}",
+                        path=display_rel,
+                        message=f"Could not inspect file '{display_rel}': {exc}",
                     )
                 )
                 continue
             if stat.S_ISLNK(st.st_mode):
-                errors.append(AuditIssue(code="symlink_forbidden", path=rel_file, message=f"Symlink file forbidden: {rel_file}"))
+                errors.append(AuditIssue(code="symlink_forbidden", path=display_rel, message=f"Symlink file forbidden: {display_rel}"))
                 continue
             if not stat.S_ISREG(st.st_mode):
                 errors.append(
                     AuditIssue(
                         code="non_regular_file_forbidden",
-                        path=rel_file,
-                        message=f"Non-regular file '{rel_file}' (FIFO/socket/device) must not be published",
+                        path=display_rel,
+                        message=f"Non-regular file '{display_rel}' (FIFO/socket/device) must not be published",
                     )
                 )
                 continue
@@ -946,12 +1144,21 @@ def audit_site(
             size = st.st_size
             total_bytes += size
 
+            if not has_valid_utf8_name:
+                errors.append(
+                    AuditIssue(
+                        code="invalid_filename_encoding",
+                        path=display_rel,
+                        message=f"Filename '{display_rel}' is not valid UTF-8 and cannot be URL-encoded or published",
+                    )
+                )
+
             is_oversized = size > max_file_bytes
             if is_oversized:
                 errors.append(
                     AuditIssue(
                         code="file_too_large",
-                        path=rel_file,
+                        path=display_rel,
                         message=f"File size ({size} bytes) exceeds {max_file_mb} MB per-file limit",
                     )
                 )
@@ -970,7 +1177,7 @@ def audit_site(
                 errors.append(
                     AuditIssue(
                         code="server_code_forbidden",
-                        path=rel_file,
+                        path=display_rel,
                         message="Rapadura static hotsites do not execute server-side scripts or .htaccess files",
                     )
                 )
@@ -979,15 +1186,15 @@ def audit_site(
                 errors.append(
                     AuditIssue(
                         code="sensitive_env_file",
-                        path=rel_file,
-                        message=f"Environment file '{rel_file}' must never be uploaded to a public static site",
+                        path=display_rel,
+                        message=f"Environment file '{display_rel}' must never be uploaded to a public static site",
                     )
                 )
             elif fname_lower in ALLOWED_ENV_EXAMPLES:
                 warnings.append(
                     AuditIssue(
                         code="env_example_present",
-                        path=rel_file,
+                        path=display_rel,
                         message="Sample environment file found; verify it contains no real credentials",
                     )
                 )
@@ -996,8 +1203,8 @@ def audit_site(
                 errors.append(
                     AuditIssue(
                         code="sensitive_key_or_db_file",
-                        path=rel_file,
-                        message=f"Sensitive key, certificate, or database file '{rel_file}' must not be published",
+                        path=display_rel,
+                        message=f"Sensitive key, certificate, or database file '{display_rel}' must not be published",
                     )
                 )
 
@@ -1005,13 +1212,13 @@ def audit_site(
                 warnings.append(
                     AuditIssue(
                         code="junk_or_lockfile",
-                        path=rel_file,
-                        message=f"Exclude '{rel_file}' from production uploads if unneeded",
+                        path=display_rel,
+                        message=f"Exclude '{display_rel}' from production uploads if unneeded",
                     )
                 )
 
             if "/" not in rel_file and ext_lower in (".css", ".js") and not HASHED_FILENAME_RE.search(fname):
-                unhashed_top_assets.append(rel_file)
+                unhashed_top_assets.append(display_rel)
 
             if is_oversized:
                 if ext_lower in BINARY_ASSET_EXTENSIONS:
@@ -1019,9 +1226,9 @@ def audit_site(
             else:
                 if rel_file == "_redirects":
                     redirects_rel = rel_file
-                if ext_lower in (".html", ".htm"):
+                if ext_lower in (".html", ".htm") and has_valid_utf8_name:
                     html_files.append(rel_file)
-                is_utf8_text = _scan_file_secrets(file_p, rel_file, ext_lower, errors, warnings)
+                is_utf8_text = _scan_file_secrets(file_p, display_rel, ext_lower, errors, warnings)
                 if ext_lower in BINARY_ASSET_EXTENSIONS or not is_utf8_text:
                     binary_count += 1
 
@@ -1101,13 +1308,25 @@ def audit_site(
             )
 
     for html_rel in html_files:
+        display_html_rel = _safe_display_path(html_rel)
         html_path = site_dir / html_rel
+        try:
+            _doc_url_for_rel_path(html_rel)
+        except UnicodeEncodeError:
+            errors.append(
+                AuditIssue(
+                    code="invalid_filename_encoding",
+                    path=display_html_rel,
+                    message=f"Filename '{display_html_rel}' is not valid UTF-8 and cannot be URL-encoded or published",
+                )
+            )
+            continue
         try:
             if html_path.stat().st_size > MAX_HTML_SCAN_BYTES:
                 warnings.append(
                     AuditIssue(
                         code="html_link_scan_skipped",
-                        path=html_rel,
+                        path=display_html_rel,
                         message=f"Skipped local link extraction for oversized HTML file (> {MAX_HTML_SCAN_BYTES} bytes)",
                     )
                 )
@@ -1117,7 +1336,7 @@ def audit_site(
             errors.append(
                 AuditIssue(
                     code="unreadable_html_file",
-                    path=html_rel,
+                    path=display_html_rel,
                     message=f"Could not read HTML file: {exc}",
                 )
             )
@@ -1127,7 +1346,7 @@ def audit_site(
         parser.close()
         base_url, base_is_external, base_issue = _resolve_document_base(parser.base_href, html_rel)
         if base_issue is not None:
-            base_issue.path = html_rel
+            base_issue.path = display_html_rel
             base_issue.line = parser.base_line
             errors.append(base_issue)
         for item in parser.refs:
@@ -1143,7 +1362,7 @@ def audit_site(
                 base_is_external=base_is_external,
             )
             if status == "error" and issue is not None:
-                issue.path = html_rel
+                issue.path = display_html_rel
                 issue.line = item.line
                 errors.append(issue)
 
@@ -1156,7 +1375,7 @@ def audit_site(
             reasons.append(f"{file_count} files > 50")
         if binary_count > 0:
             reasons.append(f"{binary_count} binary or non-UTF-8 asset(s)")
-        publish_cmd = f"rapadura publish {shlex.quote(str(site_dir))} --site <slug> --json"
+        publish_cmd = f"rapadura publish {shlex.quote(display_site_dir)} --site <slug> --json"
         transport = {
             "mode": "cli_or_stdio",
             "reason": "; ".join(reasons),
@@ -1179,7 +1398,7 @@ def audit_site(
 
     return {
         "ok": len(errors) == 0,
-        "site_dir": str(site_dir),
+        "site_dir": display_site_dir,
         "detected_framework": detected_framework,
         "summary": {
             "file_count": file_count,
@@ -1248,14 +1467,15 @@ def main(argv: list[str] | None = None) -> int:
         else:
             raw_dir = raw_input.resolve()
     except (RuntimeError, OSError) as exc:
-        msg = f"Could not resolve site directory path {args.directory!r}: {exc}"
+        display_arg_dir = _safe_display_path(args.directory)
+        msg = f"Could not resolve site directory path {display_arg_dir!r}: {exc}"
         report = {
             "ok": False,
-            "site_dir": args.directory,
+            "site_dir": display_arg_dir,
             "detected_framework": None,
             "summary": {"file_count": 0, "total_bytes": 0, "binary_count": 0},
             "transport_recommendation": {"mode": "unavailable", "reason": msg},
-            "errors": [AuditIssue(code="invalid_directory_path", path=args.directory, message=msg).to_dict()],
+            "errors": [AuditIssue(code="invalid_directory_path", path=display_arg_dir, message=msg).to_dict()],
             "warnings": [],
         }
         if args.json:
@@ -1266,7 +1486,7 @@ def main(argv: list[str] | None = None) -> int:
 
     detected_framework: str | None = None
     target_dir = raw_dir
-    if args.detect:
+    if args.detect and not is_direct_symlink:
         detected_framework, target_dir = detect_site_directory(raw_dir)
 
     report = audit_site(

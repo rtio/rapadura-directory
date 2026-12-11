@@ -61,4 +61,7 @@ Use this workflow when a live Rapadura hotsite (`https://<slug>.rapadura.space`)
      --json
    ```
 
-   If `assets_skipped` is nonzero (`status: "incomplete"`), rerun with `--max-assets` set at least as high as `assets_total_discovered`, and require a passing report (`status: "pass"`) before calling the rollback verified. Note that a passing report confirms current server responses (unhashed assets cached before the rollback can still linger in returning visitors' browser caches for up to 1 week, so confirm in an affected browser session or version asset filenames for stale-asset incidents).
+   Check `assets_skipped`, `truncated_routes`, and `status` before calling the rollback verified (require `status: "pass"`):
+   - If `assets_skipped` is nonzero, rerun with `--max-assets` set at least as high as `assets_total_discovered` (note that if errors were already found, `status` will be `"fail"` rather than `"incomplete"` even when `assets_skipped` is nonzero).
+   - If `truncated_routes` is nonempty (`status: "incomplete"` because an HTML response exceeded the 5 MiB capture cap), inspect those `truncated_routes` and verify their remaining linked assets separately — increasing `--max-assets` does not resolve HTML truncation.
+   - Note that a passing report confirms current server responses (unhashed assets cached before the rollback can still linger in returning visitors' browser caches for up to 1 week, so confirm in an affected browser session or version asset filenames for stale-asset incidents).
