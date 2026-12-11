@@ -644,6 +644,140 @@ class PreflightScriptTests(unittest.TestCase):
             self.assertFalse(srcset_fail["ok"])
             self.assertEqual([e["code"] for e in srcset_fail["errors"]], ["broken_local_reference", "broken_local_reference"])
 
+    def test_preflight_round6_srcset_parens_nbsp_https_base_inline_cap_and_root_dir(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            # 1. Non-nesting parenthesis state in srcset discovers missing.png after "bad.png ((x), missing.png 2x".
+            paren_site = root / "paren_site"
+            paren_site.mkdir()
+            (paren_site / "bad.png").write_bytes(b"PNG")
+            (paren_site / "index.html").write_text(
+                '<!doctype html><img src="/bad.png" srcset="/bad.png ((x), /missing.png 2x">',
+                encoding="utf-8",
+            )
+            paren_rep = preflight.audit_site(paren_site)
+            self.assertFalse(paren_rep["ok"])
+            self.assertEqual([e["code"] for e in paren_rep["errors"]], ["broken_local_reference"])
+            self.assertIn("/missing.png", paren_rep["errors"][0]["message"])
+
+            # 2. NBSP in srcset is preserved as part of the URL, not stripped as Unicode whitespace.
+            nbsp_site = root / "nbsp_site"
+            nbsp_site.mkdir()
+            (nbsp_site / "hero.png").write_bytes(b"PNG")
+            (nbsp_site / "index.html").write_text(
+                '<!doctype html><img src="/hero.png" srcset="&#160;hero.png 1x">',
+                encoding="utf-8",
+            )
+            nbsp_fail = preflight.audit_site(nbsp_site)
+            self.assertFalse(nbsp_fail["ok"])
+            self.assertEqual([e["code"] for e in nbsp_fail["errors"]], ["broken_local_reference"])
+
+            (nbsp_site / "\u00a0hero.png").write_bytes(b"PNG")
+            self.assertTrue(preflight.audit_site(nbsp_site)["ok"])
+            (nbsp_site / "index.html").write_text(
+                '<!doctype html><img src="/hero.png" srcset="/%C2%A0hero.png 1x">',
+                encoding="utf-8",
+            )
+            self.assertTrue(preflight.audit_site(nbsp_site)["ok"])
+
+            # 3. Same-scheme relative HTTPS <base href> ("https:assets/") resolves relative to document origin.
+            base_site = root / "base_site"
+            (base_site / "assets").mkdir(parents=True)
+            (base_site / "docs" / "assets").mkdir(parents=True)
+            (base_site / "assets" / "app.js").write_text("console.log(1);", encoding="utf-8")
+            (base_site / "docs" / "assets" / "app.js").write_text("console.log(2);", encoding="utf-8")
+            (base_site / "index.html").write_text(
+                '<!doctype html><base href="https:assets/"><script src="app.js"></script>',
+                encoding="utf-8",
+            )
+            (base_site / "docs" / "page.html").write_text(
+                '<!doctype html><base href="https:assets/"><script src="app.js"></script>',
+                encoding="utf-8",
+            )
+            self.assertTrue(preflight.audit_site(base_site)["ok"])
+
+            (base_site / "index.html").write_text(
+                '<!doctype html><base href="https://"><script src="app.js"></script>',
+                encoding="utf-8",
+            )
+            mal_base_rep = preflight.audit_site(base_site)
+            self.assertFalse(mal_base_rep["ok"])
+            self.assertIn("malformed_url", {e["code"] for e in mal_base_rep["errors"]})
+
+            # 4. Document base normalization runs once per HTML page (not once per reference).
+            perf_site = root / "perf_site"
+            (perf_site / "docs").mkdir(parents=True)
+            (perf_site / "app.js").write_text("console.log(1);", encoding="utf-8")
+            links = "".join('<script src="app.js"></script>' for _ in range(10))
+            (perf_site / "index.html").write_text("<h1>Home</h1>", encoding="utf-8")
+            (perf_site / "docs" / "many.html").write_text(
+                f'<!doctype html><base href="/docs/%2e%2e/">{links}',
+                encoding="utf-8",
+            )
+            seen_norm_paths: list[str] = []
+            orig_norm = preflight._normalize_encoded_dot_segments
+
+            def _spy_norm(p: str) -> str:
+                seen_norm_paths.append(p)
+                return orig_norm(p)
+
+            with mock.patch.object(preflight, "_normalize_encoded_dot_segments", side_effect=_spy_norm):
+                perf_rep = preflight.audit_site(perf_site)
+            self.assertTrue(perf_rep["ok"])
+            self.assertEqual(seen_norm_paths.count("/docs/%2e%2e/"), 1)
+
+            # 5. JSON-encoded MCP payload size triggers cli_or_stdio even when raw text bytes < 512 KiB.
+            quote_site = root / "quote_site"
+            quote_site.mkdir()
+            (quote_site / "index.html").write_text("<h1>OK</h1>", encoding="utf-8")
+            # 300 KiB of ASCII quotes encodes to > 600 KiB as JSON-escaped string.
+            (quote_site / "data.txt").write_text('"' * (300 * 1024), encoding="utf-8")
+            quote_rep = preflight.audit_site(quote_site)
+            self.assertTrue(quote_rep["ok"])
+            self.assertEqual(quote_rep["transport_recommendation"]["mode"], "cli_or_stdio")
+            self.assertIn("encoded MCP payload", quote_rep["transport_recommendation"]["reason"])
+            self.assertIn("prefer_cli_or_stdio_transport", {w["code"] for w in quote_rep["warnings"]})
+
+            # 6. Non-UTF-8 audited root directory emits invalid_directory_encoding and keeps real site_dir in JSON.
+            backing_dir = root / "backing_site"
+            backing_dir.mkdir()
+            (backing_dir / "index.html").write_text("<!doctype html><h1>OK</h1>", encoding="utf-8")
+            bad_root = root / "My\udcffSite"
+            bad_root_str = str(bad_root)
+            orig_is_symlink = Path.is_symlink
+            orig_exists = Path.exists
+            orig_is_dir = Path.is_dir
+            orig_stat = Path.stat
+            orig_read_text = Path.read_text
+            orig_lstat = preflight.os.lstat
+            index_stat = orig_lstat(backing_dir / "index.html")
+
+            def _map_path(p: Path) -> Path:
+                s = str(p)
+                if s == bad_root_str:
+                    return backing_dir
+                if s.startswith(bad_root_str + "/"):
+                    return backing_dir / s[len(bad_root_str) + 1 :]
+                return p
+
+            with (
+                mock.patch.object(Path, "is_symlink", autospec=True, side_effect=lambda p: False if str(p) == bad_root_str else orig_is_symlink(p)),
+                mock.patch.object(Path, "exists", autospec=True, side_effect=lambda p: orig_exists(_map_path(p))),
+                mock.patch.object(Path, "is_dir", autospec=True, side_effect=lambda p: orig_is_dir(_map_path(p))),
+                mock.patch.object(Path, "stat", autospec=True, side_effect=lambda p, *a, **kw: orig_stat(_map_path(p), *a, **kw)),
+                mock.patch.object(Path, "read_text", autospec=True, side_effect=lambda p, *a, **kw: orig_read_text(_map_path(p), *a, **kw)),
+                mock.patch.object(preflight.os, "walk", return_value=iter([(bad_root_str, [], ["index.html"])])),
+                mock.patch.object(preflight.os, "lstat", side_effect=lambda p: index_stat if str(p) == f"{bad_root_str}/index.html" else orig_lstat(p)),
+            ):
+                bad_root_rep = preflight.audit_site(bad_root)
+            self.assertFalse(bad_root_rep["ok"])
+            self.assertEqual(bad_root_rep["site_dir"], bad_root_str)
+            self.assertEqual([e["code"] for e in bad_root_rep["errors"]], ["invalid_directory_encoding"])
+            self.assertEqual(bad_root_rep["transport_recommendation"]["mode"], "unavailable")
+            json.dumps(bad_root_rep)
+            preflight._format_human(bad_root_rep).encode("utf-8")
+
 
 class RedirectsAndLiveTests(unittest.TestCase):
     def test_redirects_validation_and_live_probing(self) -> None:
@@ -967,18 +1101,19 @@ class RedirectsAndLiveTests(unittest.TestCase):
             self.assertTrue(dom_rep["tls_ok"])
             self.assertEqual(dom_rep["txt_values"], ["rapadura-verify=abc", "refused", "servfail", "timed out"])
 
-        for fail_out, fail_err in (
-            ("** server can't find _rapadura-verify.example.com: REFUSED\n", ""),
-            ("** server can't find _rapadura-verify.example.com: SERVFAIL\n", ""),
-            (";; connection timed out; no servers could be reached\n", ""),
-            ("", ";; communications error to 127.0.0.1#53: timed out\n"),
+        for rc_code, fail_out, fail_err in (
+            (0, "** server can't find _rapadura-verify.example.com: REFUSED\n", ""),
+            (0, "** server can't find _rapadura-verify.example.com: SERVFAIL\n", ""),
+            (0, ";; connection timed out; no servers could be reached\n", ""),
+            (0, "", ";; communications error to 127.0.0.1#53: timed out\n;; no servers could be reached\n"),
+            (1, "", ";; communications error to 127.0.0.1#53: timed out\n"),
         ):
             with (
                 mock.patch.object(redirects_dns.shutil, "which", side_effect=lambda name: "/usr/bin/nslookup" if name == "nslookup" else None),
                 mock.patch.object(
                     redirects_dns.subprocess,
                     "run",
-                    return_value=subprocess.CompletedProcess(["nslookup"], 0, stdout=fail_out, stderr=fail_err),
+                    return_value=subprocess.CompletedProcess(["nslookup"], rc_code, stdout=fail_out, stderr=fail_err),
                 ),
                 mock.patch.object(redirects_dns.socket, "getaddrinfo", return_value=single_ip),
                 mock.patch.object(redirects_dns, "_single_probe", return_value=(200, {}, b"ok")),
@@ -988,6 +1123,48 @@ class RedirectsAndLiveTests(unittest.TestCase):
                 self.assertEqual(err_f, "txt_lookup_failed")
                 fail_dom = redirects_dns.check_custom_domain("www.example.com", expected_ip="192.0.2.10", verify_token="abc")
                 self.assertIn("verify_txt_unverified", {e["code"] for e in fail_dom["errors"]})
+
+    def test_redirects_and_dns_round6_nslookup_transient_timeout_and_retry(self) -> None:
+        single_ip = [(2, 1, 6, "", ("192.0.2.10", 443))]
+        retry_comm_out = (
+            ";; communications error to 127.0.0.1#53: timed out\n"
+            "Server:\t\t127.0.0.53\n"
+            "Non-authoritative answer:\n"
+            '_rapadura-verify.example.com\ttext = "rapadura-verify=abc"\n'
+        )
+        retry_timeout_out = (
+            "DNS request timed out.\n"
+            "    timeout was 2 seconds.\n"
+            '_rapadura-verify.example.com\ttext = "rapadura-verify=abc"\n'
+        )
+        for ok_out in (retry_comm_out, retry_timeout_out):
+            with (
+                mock.patch.object(redirects_dns.shutil, "which", side_effect=lambda name: "/usr/bin/nslookup" if name == "nslookup" else None),
+                mock.patch.object(
+                    redirects_dns.subprocess,
+                    "run",
+                    return_value=subprocess.CompletedProcess(["nslookup"], 0, stdout=ok_out, stderr=""),
+                ),
+                mock.patch.object(redirects_dns.socket, "getaddrinfo", return_value=single_ip),
+                mock.patch.object(redirects_dns, "_single_probe", return_value=(200, {}, b"ok")),
+            ):
+                vals, err = redirects_dns._lookup_txt_records("_rapadura-verify.example.com", 2.0)
+                self.assertIsNone(err)
+                self.assertEqual(vals, ["rapadura-verify=abc"])
+                dom_rep = redirects_dns.check_custom_domain("www.example.com", expected_ip="192.0.2.10", verify_token="abc")
+                self.assertEqual(dom_rep["errors"], [])
+
+        with (
+            mock.patch.object(redirects_dns.shutil, "which", side_effect=lambda name: "/usr/bin/nslookup" if name == "nslookup" else None),
+            mock.patch.object(
+                redirects_dns.subprocess,
+                "run",
+                return_value=subprocess.CompletedProcess(["nslookup"], 0, stdout="DNS request timed out.\n", stderr=""),
+            ),
+        ):
+            vals_none, err_none = redirects_dns._lookup_txt_records("_rapadura-verify.example.com", 2.0)
+            self.assertIsNone(vals_none)
+            self.assertEqual(err_none, "txt_lookup_failed")
 
     def test_verify_live_site_single_and_compare_modes(self) -> None:
         broken_live_routes = {
@@ -1427,9 +1604,11 @@ class RedirectsAndLiveTests(unittest.TestCase):
         try:
             raw_base = f"http://127.0.0.1:{raw_port}"
             trunc_rep = verify_live.inspect_site_url(raw_base, ["/trunc"])
+            self.assertTrue(trunc_rep["reachable"])
             self.assertFalse(trunc_rep["ok"])
             self.assertEqual(trunc_rep["status"], "fail")
             self.assertEqual([e["code"] for e in trunc_rep["errors"]], ["incomplete_response"])
+            self.assertEqual(trunc_rep["routes"][1]["status"], 200)
 
             ok_rep = verify_live.inspect_site_url(raw_base, ["/exact", "/close", "/empty204"])
             self.assertEqual(ok_rep["errors"], [])
@@ -1472,7 +1651,7 @@ class RedirectsAndLiveTests(unittest.TestCase):
         raw_js_html = (
             "<!doctype html>"
             "<script src='/caf\u00e9.js'></script>"
-            "<script src='/caf%c3%a9.js'></script>"
+            "<script src='/caf%C3%A9.js'></script>"
             "<script src='/caf\u00e9.js?v=1'></script>"
         ).encode("utf-8")
         enc_js_html = (
@@ -1507,7 +1686,7 @@ class RedirectsAndLiveTests(unittest.TestCase):
             _StubServer(
                 {
                     "/caf%C3%A9.js": (200, {"Content-Type": "application/javascript"}, b"ok"),
-                    "/about": (200, {"Content-Type": "text/html"}, b"<!doctype html><script src='/caf%c3%a9.js'></script>"),
+                    "/about": (200, {"Content-Type": "text/html"}, b"<!doctype html><script src='/caf%C3%A9.js'></script>"),
                 }
             ) as custom_srv,
             _StubServer(
@@ -1538,6 +1717,110 @@ class RedirectsAndLiveTests(unittest.TestCase):
                 f"/w.png {'9' * 4301}w, /h.png 100w {'9' * 4301}h, /zero.png {'0' * 4301}w, /inf.png 1e500x, /ok.png 2x"
             ),
             ["/w.png", "/h.png", "/ok.png"],
+        )
+
+    def test_verify_live_round6_combined_cl_preserved_status_distinct_casing_ws_text_and_srcset_parens(self) -> None:
+        # 1. Combined/conflicting Content-Length headers and 404 truncated bodies preserve status and reachable=True.
+        raw_responses = {
+            "/": b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 13\r\n\r\n<h1>Home</h1>",
+            "/dup-trunc": b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 8, 8\r\n\r\nhello",
+            "/dup-ok": b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 8, 8\r\n\r\n12345678",
+            "/conflict": b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 8, 10\r\n\r\n12345678",
+            "/bad404": b"HTTP/1.1 404 Not Found\r\nContent-Type: text/html\r\nContent-Length: 100\r\n\r\nshort",
+        }
+
+        raw_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        raw_sock.bind(("127.0.0.1", 0))
+        raw_sock.listen(16)
+        raw_port = raw_sock.getsockname()[1]
+        stop_evt = threading.Event()
+
+        def _serve_raw() -> None:
+            while not stop_evt.is_set():
+                try:
+                    raw_sock.settimeout(0.1)
+                    conn, _ = raw_sock.accept()
+                except socket.timeout:
+                    continue
+                except OSError:
+                    break
+                with conn:
+                    req_buf = b""
+                    while b"\r\n\r\n" not in req_buf:
+                        data = conn.recv(4096)
+                        if not data:
+                            break
+                        req_buf += data
+                    first_line = req_buf.split(b"\r\n", 1)[0].decode("ascii", errors="replace")
+                    parts = first_line.split()
+                    req_path = parts[1] if len(parts) >= 2 else "/"
+                    conn.sendall(raw_responses.get(req_path, b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n"))
+
+        srv_thread = threading.Thread(target=_serve_raw, daemon=True)
+        srv_thread.start()
+        try:
+            raw_base = f"http://127.0.0.1:{raw_port}"
+            dup_ok_rep = verify_live.inspect_site_url(raw_base, ["/dup-ok"])
+            self.assertTrue(dup_ok_rep["ok"], dup_ok_rep)
+
+            dup_trunc_rep = verify_live.inspect_site_url(raw_base, ["/dup-trunc"])
+            self.assertTrue(dup_trunc_rep["reachable"])
+            self.assertEqual([e["code"] for e in dup_trunc_rep["errors"]], ["incomplete_response"])
+            self.assertEqual(dup_trunc_rep["routes"][1]["status"], 200)
+
+            conf_rep = verify_live.inspect_site_url(raw_base, ["/conflict"])
+            self.assertTrue(conf_rep["reachable"])
+            self.assertEqual([e["code"] for e in conf_rep["errors"]], ["incomplete_response"])
+            self.assertEqual(conf_rep["routes"][1]["status"], 200)
+
+            with _StubServer({"/": (200, {"Content-Type": "text/html"}, b"<h1>Home</h1>"), "/bad404": (200, {"Content-Type": "text/html"}, b"<h1>Fixed</h1>")}) as ok_cand:
+                bad404_rep = verify_live.inspect_site_url(raw_base, ["/bad404"])
+                self.assertTrue(bad404_rep["reachable"])
+                self.assertEqual([e["code"] for e in bad404_rep["errors"]], ["route_http_error", "incomplete_response"])
+                self.assertEqual(bad404_rep["routes"][1]["status"], 404)
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    rc = verify_live.main(["--url", raw_base, "--compare", ok_cand.base_url, "--routes", "/bad404", "--json"])
+                self.assertEqual(rc, 0)
+                payload = json.loads(buf.getvalue())
+                self.assertTrue(payload["reachable_both"])
+                self.assertEqual(payload["comparison"]["verdict"], "candidate_healthier")
+        finally:
+            stop_evt.set()
+            srv_thread.join(timeout=2)
+            raw_sock.close()
+
+        # 2. Pure whitespace text/plain exceeding MAX_HTML_INSPECT_BYTES is NOT marked html_truncated unless HTML follows.
+        with _StubServer({"/": (200, {"Content-Type": "text/plain"}, b" " * 80)}) as ws_only_srv:
+            with mock.patch.object(verify_live, "MAX_HTML_INSPECT_BYTES", 64):
+                ws_rep = verify_live.inspect_site_url(ws_only_srv.base_url, [])
+            self.assertTrue(ws_rep["ok"])
+            self.assertEqual(ws_rep["status"], "pass")
+            self.assertTrue(ws_rep["coverage_complete"])
+            self.assertEqual(ws_rep["truncated_routes"], [])
+            self.assertFalse(ws_rep["routes"][0]["html_truncated"])
+
+        # 3. Percent-escape casing in query (%2f vs %2F) stays distinct during asset discovery & comparison.
+        with _StubServer(
+            {
+                "/": (
+                    200,
+                    {"Content-Type": "text/html"},
+                    b"<!doctype html><script src='/app.js?key=%2f'></script><script src='/app.js?key=%2F'></script>",
+                ),
+                "/app.js?key=%2f": (200, {"Content-Type": "application/javascript"}, b"ok"),
+                "/app.js?key=%2F": (404, {"Content-Type": "text/html"}, b"404"),
+            }
+        ) as case_srv:
+            case_rep = verify_live.inspect_site_url(case_srv.base_url, [])
+            self.assertFalse(case_rep["ok"])
+            self.assertEqual([a["path"] for a in case_rep["assets"]], ["/app.js?key=%2f", "/app.js?key=%2F"])
+            self.assertEqual([e["asset"] for e in case_rep["errors"]], ["/app.js?key=%2F"])
+
+        # 4. Non-nesting parenthesis state in verify_live._parse_srcset resumes parsing after invalid descriptor.
+        self.assertEqual(
+            verify_live._parse_srcset("bad.png ((x), /missing.png 2x"),
+            ["/missing.png"],
         )
 
 

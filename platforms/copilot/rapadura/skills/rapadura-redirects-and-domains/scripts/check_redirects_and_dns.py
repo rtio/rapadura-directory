@@ -29,7 +29,7 @@ DIG_TXT_ANSWER_RE = re.compile(r"^\S+\s+\d+\s+(?:IN\s+)?TXT\s+(.+)$", re.IGNOREC
 NSLOOKUP_ERROR_LINE_RE = re.compile(
     r"^\s*(?:"
     r"\*{2,3}\s+.*?(?:can't find .*?:\s*(?:SERVFAIL|REFUSED|FORMERR|NOTIMP|SERVER FAILED|QUERY REFUSED)|timed[\s-]out)"
-    r"|;;\s*(?:connection timed out|communications error|no servers could be reached|timed out|got\s+(?:SERVFAIL|REFUSED|FORMERR|NOTIMP)\s+reply\b)"
+    r"|;;\s*(?:connection timed out|no servers could be reached|timed out|got\s+(?:SERVFAIL|REFUSED|FORMERR|NOTIMP)\s+reply\b)"
     r"|DNS request timed out\b"
     r"|timed out\b"
     r"|no servers could be reached\b"
@@ -602,7 +602,7 @@ def _lookup_txt_records(record_name: str, timeout: float) -> tuple[list[str] | N
             ]
             diag_lines = [*stdout_diag_lines, *proc.stderr.splitlines()]
             has_query_error = any(NSLOOKUP_ERROR_LINE_RE.search(line) for line in diag_lines)
-            if proc.returncode == 0 and not has_query_error:
+            if proc.returncode == 0:
                 values = []
                 for line in proc.stdout.splitlines():
                     if "text =" in line or "rapadura-verify=" in line:
@@ -610,7 +610,8 @@ def _lookup_txt_records(record_name: str, timeout: float) -> tuple[list[str] | N
                         candidate = _parse_txt_line(rhs or line)
                         if candidate:
                             values.append(candidate)
-                return values, None
+                if not has_query_error or values:
+                    return values, None
         except (subprocess.SubprocessError, OSError):
             pass
 

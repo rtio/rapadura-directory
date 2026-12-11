@@ -29,7 +29,6 @@ SRCSET_DENSITY_RE = re.compile(r"^(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0
 SRCSET_HEIGHT_RE = re.compile(r"^[0-9]+h$")
 HTML_SNIFF_PREFIXES = (b"<!doctype", b"<html")
 MAX_HTML_SNIFF_LEN = max(len(prefix) for prefix in HTML_SNIFF_PREFIXES)
-PERCENT_HEX_RE = re.compile(r"%[0-9a-fA-F]{2}")
 
 NON_HTML_EXTENSION_KINDS: dict[str, str] = {
     ".css": "css",
@@ -117,14 +116,14 @@ def _parse_srcset(srcset_value: str) -> list[str]:
             url_token = url_token.rstrip(",")
         else:
             desc_start = idx
-            paren_depth = 0
+            in_parens = False
             while idx < n:
                 ch = srcset_value[idx]
-                if ch == "(":
-                    paren_depth += 1
-                elif ch == ")" and paren_depth > 0:
-                    paren_depth -= 1
-                elif ch == "," and paren_depth == 0:
+                if ch == "(" and not in_parens:
+                    in_parens = True
+                elif ch == ")" and in_parens:
+                    in_parens = False
+                elif ch == "," and not in_parens:
                     descriptor_str = srcset_value[desc_start:idx]
                     idx += 1
                     break
@@ -250,6 +249,7 @@ class _FetchResult:
     num_bytes: int
     html_body: bytes
     html_truncated: bool
+    body_error: str | None = None
 
 
 class _RawRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -323,9 +323,8 @@ def _encode_request_url(url: str, *, encoding: str = "utf-8") -> str:
 def _canonical_request_path(raw_url_or_path: str) -> str:
     encoded = _encode_request_url(raw_url_or_path)
     parts = urlsplit(encoded)
-    path = PERCENT_HEX_RE.sub(lambda m: m.group(0).upper(), parts.path or "/")
-    query = PERCENT_HEX_RE.sub(lambda m: m.group(0).upper(), parts.query)
-    return f"{path}?{query}" if query else path
+    path = parts.path or "/"
+    return f"{path}?{parts.query}" if parts.query else path
 
 
 def _asset_compare_key(asset: dict[str, object]) -> str:
@@ -359,14 +358,28 @@ def _read_response_stream(
     http_resp = fp if isinstance(fp, http.client.HTTPResponse) else getattr(fp, "fp", None)
     if not isinstance(http_resp, http.client.HTTPResponse):
         http_resp = None
-    if not is_bodyless:
-        if http_resp is not None:
-            if not getattr(http_resp, "chunked", False) and isinstance(http_resp.length, int) and http_resp.length >= 0:
-                expected_length = http_resp.length
-        elif headers is not None and "transfer-encoding" not in headers:
-            cl_raw = headers.get("content-length", "").strip()
-            if cl_raw and len(cl_raw) <= 20 and cl_raw.isascii() and cl_raw.isdigit():
-                expected_length = int(cl_raw)
+    is_chunked = (http_resp is not None and bool(getattr(http_resp, "chunked", False))) or (
+        headers is not None and "transfer-encoding" in headers
+    )
+    if not is_bodyless and not is_chunked:
+        raw_cl_headers: list[str] = []
+        if http_resp is not None and getattr(http_resp, "headers", None) is not None:
+            raw_cl_headers = [str(v) for v in (http_resp.headers.get_all("content-length") or [])]
+        elif headers is not None and "content-length" in headers:
+            raw_cl_headers = [headers["content-length"]]
+
+        if raw_cl_headers:
+            cl_tokens = [tok.strip() for hdr in raw_cl_headers for tok in hdr.split(",")]
+            parsed_lengths: set[int] = set()
+            for tok in cl_tokens:
+                if not (tok and len(tok) <= 20 and tok.isascii() and tok.isdigit()):
+                    raise http.client.HTTPException(f"Invalid Content-Length header: {raw_cl_headers!r}")
+                parsed_lengths.add(int(tok))
+            if len(parsed_lengths) != 1:
+                raise http.client.HTTPException(f"Conflicting Content-Length headers: {raw_cl_headers!r}")
+            expected_length = next(iter(parsed_lengths))
+        elif http_resp is not None and isinstance(http_resp.length, int) and http_resp.length >= 0:
+            expected_length = http_resp.length
 
     if not capture_html:
         is_html: bool | None = False
@@ -375,7 +388,7 @@ def _read_response_stream(
     else:
         is_html = None
     sniff_non_ws = bytearray()
-    sniff_exhausted = False
+    html_buffer_exceeded = False
 
     while True:
         chunk = fp.read(ROUTE_STREAM_CHUNK_BYTES)
@@ -383,45 +396,45 @@ def _read_response_stream(
             break
         digest.update(chunk)
         total_bytes += len(chunk)
-        if is_html is None and not sniff_exhausted:
-            if html_bytes < MAX_HTML_INSPECT_BYTES:
+        if is_html is None:
+            if not html_buffer_exceeded and html_bytes < MAX_HTML_INSPECT_BYTES:
                 remaining = MAX_HTML_INSPECT_BYTES - html_bytes
                 take = chunk[:remaining]
                 html_chunks.append(take)
                 html_bytes += len(take)
-                if not sniff_non_ws:
-                    stripped = take.lstrip()
-                    if stripped:
-                        sniff_non_ws.extend(stripped[:MAX_HTML_SNIFF_LEN])
-                elif len(sniff_non_ws) < MAX_HTML_SNIFF_LEN:
-                    sniff_non_ws.extend(take[: MAX_HTML_SNIFF_LEN - len(sniff_non_ws)])
-                sniff_lower = bytes(sniff_non_ws).lower()
-                if any(sniff_lower.startswith(prefix) for prefix in HTML_SNIFF_PREFIXES):
-                    is_html = True
-                    if len(take) < len(chunk):
-                        html_truncated = True
-                elif sniff_lower and not any(prefix.startswith(sniff_lower) for prefix in HTML_SNIFF_PREFIXES):
-                    is_html = False
-                    html_chunks.clear()
-                    html_bytes = 0
-                elif len(take) < len(chunk):
-                    html_truncated = True
-                    sniff_exhausted = True
-                    html_chunks.clear()
-                    html_bytes = 0
+                if len(take) < len(chunk):
+                    html_buffer_exceeded = True
             else:
-                html_truncated = True
-                sniff_exhausted = True
+                html_buffer_exceeded = True
+
+            if not sniff_non_ws:
+                stripped = chunk.lstrip()
+                if stripped:
+                    sniff_non_ws.extend(stripped[:MAX_HTML_SNIFF_LEN])
+            elif len(sniff_non_ws) < MAX_HTML_SNIFF_LEN:
+                sniff_non_ws.extend(chunk[: MAX_HTML_SNIFF_LEN - len(sniff_non_ws)])
+
+            sniff_lower = bytes(sniff_non_ws).lower()
+            if any(sniff_lower.startswith(prefix) for prefix in HTML_SNIFF_PREFIXES):
+                is_html = True
+                if html_buffer_exceeded:
+                    html_truncated = True
+            elif sniff_lower and not any(prefix.startswith(sniff_lower) for prefix in HTML_SNIFF_PREFIXES):
+                is_html = False
+                html_chunks.clear()
+                html_bytes = 0
+            elif html_buffer_exceeded:
                 html_chunks.clear()
                 html_bytes = 0
         elif is_html is True:
-            if html_bytes < MAX_HTML_INSPECT_BYTES:
+            if not html_buffer_exceeded and html_bytes < MAX_HTML_INSPECT_BYTES:
                 remaining = MAX_HTML_INSPECT_BYTES - html_bytes
                 take = chunk[:remaining]
                 html_chunks.append(take)
                 html_bytes += len(take)
                 if len(take) < len(chunk):
                     html_truncated = True
+                    html_buffer_exceeded = True
             else:
                 html_truncated = True
 
@@ -447,6 +460,7 @@ def _fetch(
     for hop in range(MAX_REDIRECT_HOPS + 1):
         seen_urls.add(curr_url)
         req = urllib.request.Request(curr_url, method=curr_method, headers={"User-Agent": "rapadura-verify-live/0.1"})
+        body_error: str | None = None
         try:
             with opener.open(req, timeout=timeout) as resp:
                 status = resp.status
@@ -454,13 +468,17 @@ def _fetch(
                 loc = headers.get("location", "").strip()
                 is_redirect = status in (301, 302, 303, 307, 308) and bool(loc)
                 if read_body and curr_method == "GET" and not is_redirect:
-                    sha, num_bytes, html_body, html_truncated = _read_response_stream(
-                        resp,
-                        headers.get("content-type", ""),
-                        status=status,
-                        headers=headers,
-                        capture_html=(200 <= status < 300),
-                    )
+                    try:
+                        sha, num_bytes, html_body, html_truncated = _read_response_stream(
+                            resp,
+                            headers.get("content-type", ""),
+                            status=status,
+                            headers=headers,
+                            capture_html=(200 <= status < 300),
+                        )
+                    except (http.client.HTTPException, OSError) as exc:
+                        sha, num_bytes, html_body, html_truncated = "", 0, b"", False
+                        body_error = str(exc)
                 else:
                     sha, num_bytes, html_body, html_truncated = "", 0, b"", False
         except urllib.error.HTTPError as err:
@@ -470,13 +488,17 @@ def _fetch(
                 loc = headers.get("location", "").strip()
                 is_redirect = status in (301, 302, 303, 307, 308) and bool(loc)
                 if read_body and curr_method == "GET" and not is_redirect:
-                    sha, num_bytes, html_body, html_truncated = _read_response_stream(
-                        err,
-                        headers.get("content-type", ""),
-                        status=status,
-                        headers=headers,
-                        capture_html=False,
-                    )
+                    try:
+                        sha, num_bytes, html_body, html_truncated = _read_response_stream(
+                            err,
+                            headers.get("content-type", ""),
+                            status=status,
+                            headers=headers,
+                            capture_html=False,
+                        )
+                    except (http.client.HTTPException, OSError) as exc:
+                        sha, num_bytes, html_body, html_truncated = "", 0, b"", False
+                        body_error = str(exc)
                 else:
                     sha, num_bytes, html_body, html_truncated = "", 0, b"", False
             finally:
@@ -517,6 +539,7 @@ def _fetch(
             num_bytes=num_bytes,
             html_body=html_body,
             html_truncated=html_truncated,
+            body_error=body_error,
         )
 
     raise _RedirectLimitError("too_many_redirects", 302, curr_url, f"Too many redirects starting from {url}")
@@ -606,6 +629,7 @@ def inspect_site_url(
             num_bytes = fetch_res.num_bytes
             html_body = fetch_res.html_body
             html_truncated = fetch_res.html_truncated
+            body_error = fetch_res.body_error
             final_origin = _origin_key(final_url)
         except _CrossOriginRedirectError as exc:
             msg = f"{target_url} redirected cross-origin to {exc.target_origin}; cannot verify redirected content as {origin}"
@@ -726,8 +750,8 @@ def inspect_site_url(
                     seen_assets.add(canonical_key)
                     discovered_assets.append((abs_asset, req_rel_asset, asset_kind))
 
-        ok = 200 <= status < 300
-        if not ok:
+        http_ok = 200 <= status < 300
+        if not http_ok:
             errors.append(
                 {
                     "code": "route_http_error",
@@ -737,22 +761,35 @@ def inspect_site_url(
                     "message": f"{target_url} returned HTTP {status}",
                 }
             )
-        route_results.append(
-            {
-                "route": route,
-                "url": target_url,
-                "final_url": final_url,
-                "status": status,
-                "content_type": ctype,
-                "cache_control": cache_ctl,
-                "bytes": num_bytes,
-                "sha256": sha,
-                "title": title,
-                "html_truncated": html_truncated,
-                "ok": ok,
-                "comparable": True,
-            }
-        )
+        if body_error is not None:
+            errors.append(
+                {
+                    "code": "incomplete_response",
+                    "route": route,
+                    "url": target_url,
+                    "final_url": final_url,
+                    "status": status,
+                    "message": f"{target_url} (HTTP {status}) returned incomplete response body: {body_error}",
+                }
+            )
+        ok = http_ok and body_error is None
+        route_entry: dict[str, object] = {
+            "route": route,
+            "url": target_url,
+            "final_url": final_url,
+            "status": status,
+            "content_type": ctype,
+            "cache_control": cache_ctl,
+            "bytes": num_bytes,
+            "sha256": sha,
+            "title": title,
+            "html_truncated": html_truncated,
+            "ok": ok,
+            "comparable": True,
+        }
+        if body_error is not None:
+            route_entry["error"] = body_error
+        route_results.append(route_entry)
 
     asset_results: list[dict[str, object]] = []
     for asset_url, req_rel_asset, asset_kind in discovered_assets[:max_assets]:
@@ -986,6 +1023,7 @@ def compare_sites(live: dict[str, object], candidate: dict[str, object]) -> dict
         differs = (
             (not comparable)
             or lr.get("status") != cr.get("status")
+            or bool(lr.get("ok")) != bool(cr.get("ok"))
             or lr.get("sha256") != cr.get("sha256")
             or lr.get("content_type") != cr.get("content_type")
         )

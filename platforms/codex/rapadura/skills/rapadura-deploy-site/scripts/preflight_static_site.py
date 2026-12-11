@@ -16,7 +16,7 @@ import re
 import shlex
 import stat
 import sys
-from urllib.parse import quote, unquote, urljoin, urlsplit, urlunsplit
+from urllib.parse import SplitResult, quote, unquote, urljoin, urlsplit, urlunsplit
 
 MAX_FILES_DEFAULT = 20000
 MAX_FILE_MB_DEFAULT = 100
@@ -194,6 +194,7 @@ DOUBLE_DOT_SEGMENTS = {"..", ".%2e", "%2e.", "%2e%2e"}
 
 HTML_ASCII_WHITESPACE = frozenset(" \t\n\f\r")
 HTML_WHITESPACE_STRIP = " \t\n\f\r"
+URL_ASCII_TRIM = "".join(chr(c) for c in range(0x21))
 SRCSET_WIDTH_RE = re.compile(r"^[0-9]+w$")
 SRCSET_DENSITY_RE = re.compile(r"^(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?x$")
 SRCSET_HEIGHT_RE = re.compile(r"^[0-9]+h$")
@@ -267,7 +268,7 @@ class _LinkExtractor(HTMLParser):
         attr_map = {k.lower(): v for k, v in attrs if k}
         if tag_lower == "base":
             if "href" in attr_map and self.base_href is None:
-                self.base_href = (attr_map["href"] or "").strip()
+                self.base_href = (attr_map["href"] or "").strip(URL_ASCII_TRIM)
                 self.base_line = line
             return
         target_attrs = self.TAG_ATTRS.get(tag_lower)
@@ -350,14 +351,14 @@ def _parse_srcset(srcset_value: str) -> list[str]:
             url_token = url_token.rstrip(",")
         else:
             desc_start = idx
-            paren_depth = 0
+            in_parens = False
             while idx < n:
                 ch = srcset_value[idx]
-                if ch == "(":
-                    paren_depth += 1
-                elif ch == ")" and paren_depth > 0:
-                    paren_depth -= 1
-                elif ch == "," and paren_depth == 0:
+                if ch == "(" and not in_parens:
+                    in_parens = True
+                elif ch == ")" and in_parens:
+                    in_parens = False
+                elif ch == "," and not in_parens:
                     descriptor_str = srcset_value[desc_start:idx]
                     idx += 1
                     break
@@ -744,13 +745,29 @@ def _doc_url_for_rel_path(html_rel: str) -> str:
     return f"{SYNTHETIC_SITE_ORIGIN}/{quote(html_rel, safe='/')}"
 
 
-def _resolve_document_base(base_href: str | None, html_rel: str) -> tuple[str, bool, AuditIssue | None]:
+@dataclass(frozen=True)
+class _PreparedDocumentBase:
+    doc_url: str
+    doc_path: str
+    base_url: str
+    base_parts: SplitResult
+    base_dir_depth: int
+    base_is_external: bool
+    base_is_opaque: bool
+
+
+def _resolve_document_base(
+    base_href: str | None,
+    html_rel: str,
+    *,
+    doc_url: str | None = None,
+) -> tuple[str, bool, AuditIssue | None]:
     """Resolve an HTML document's optional <base href> into a site-relative base URL."""
-    doc_url = _doc_url_for_rel_path(html_rel)
+    doc_url = doc_url or _doc_url_for_rel_path(html_rel)
     doc_dir = posixpath.dirname(html_rel)
     if base_href is None:
         return doc_url, False, None
-    trimmed = base_href.strip()
+    trimmed = base_href.strip(URL_ASCII_TRIM)
     if not trimmed or "{{" in trimmed or "${" in trimmed:
         return doc_url, False, None
     try:
@@ -762,9 +779,23 @@ def _resolve_document_base(base_href: str | None, html_rel: str) -> tuple[str, b
     if scheme_lower in IGNORED_BASE_SCHEMES:
         return doc_url, False, None
 
-    if scheme_lower in ("http", "https"):
-        if not parts.netloc:
+    stripped_scheme_prefix = False
+    if scheme_lower == "https" and not parts.netloc:
+        if trimmed.lower().startswith("https://"):
             return doc_url, False, AuditIssue(code="malformed_url", message=f"Malformed <base href> {base_href!r}: missing host")
+        # Same-scheme relative reference against the HTTPS site origin (RFC 3986 / WHATWG URL).
+        stripped_scheme_prefix = True
+    elif scheme_lower == "http" and not parts.netloc:
+        if trimmed.lower().startswith("http://") or not parts.path.lstrip("/"):
+            return doc_url, False, AuditIssue(code="malformed_url", message=f"Malformed <base href> {base_href!r}: missing host")
+        host = parts.path.lstrip("/").split("/", 1)[0].split(":", 1)[0].lower()
+        if host in LOCALHOST_HOSTS:
+            return doc_url, True, AuditIssue(
+                code="localhost_reference",
+                message=f"<base href> points to local host ({base_href!r}), which will fail in production",
+            )
+        return doc_url, True, None
+    elif scheme_lower in ("http", "https"):
         host = (parts.hostname or "").lower()
         if host in LOCALHOST_HOSTS:
             return doc_url, True, AuditIssue(
@@ -772,8 +803,7 @@ def _resolve_document_base(base_href: str | None, html_rel: str) -> tuple[str, b
                 message=f"<base href> points to local host ({base_href!r}), which will fail in production",
             )
         return doc_url, True, None
-
-    if parts.scheme:
+    elif parts.scheme:
         if parts.netloc:
             host = (parts.hostname or "").lower()
             if host in LOCALHOST_HOSTS:
@@ -823,13 +853,46 @@ def _resolve_document_base(base_href: str | None, html_rel: str) -> tuple[str, b
                 else:
                     depth += 1
 
-    join_target = trimmed if path_only == parts.path else urlunsplit((parts.scheme, parts.netloc, path_only, parts.query, parts.fragment))
+    if stripped_scheme_prefix or path_only != parts.path:
+        join_target = urlunsplit(("", "", path_only, parts.query, parts.fragment))
+    else:
+        join_target = trimmed
     try:
         resolved_base_url = urljoin(doc_url, join_target)
         urlsplit(resolved_base_url)
     except ValueError as exc:
         return doc_url, False, AuditIssue(code="malformed_url", message=f"Malformed <base href> {base_href!r}: {exc}")
     return resolved_base_url, False, None
+
+
+def _prepare_document_base(
+    base_href: str | None,
+    html_rel: str,
+    *,
+    doc_url: str | None = None,
+) -> tuple[_PreparedDocumentBase, AuditIssue | None]:
+    resolved_doc_url = doc_url or _doc_url_for_rel_path(html_rel)
+    base_url, base_is_external, base_issue = _resolve_document_base(base_href, html_rel, doc_url=resolved_doc_url)
+    doc_path = urlsplit(resolved_doc_url).path
+    base_parts = urlsplit(base_url)
+    base_is_opaque = (not base_is_external) and (base_parts.scheme.lower() not in ("http", "https") or not base_parts.netloc)
+    if base_is_external or base_is_opaque:
+        base_dir_depth = 0
+    else:
+        base_dir_path = base_parts.path if base_parts.path.endswith("/") else posixpath.dirname(base_parts.path)
+        base_dir_depth = sum(1 for seg in base_dir_path.split("/") if seg and seg != ".")
+    return (
+        _PreparedDocumentBase(
+            doc_url=resolved_doc_url,
+            doc_path=doc_path,
+            base_url=base_url,
+            base_parts=base_parts,
+            base_dir_depth=base_dir_depth,
+            base_is_external=base_is_external,
+            base_is_opaque=base_is_opaque,
+        ),
+        base_issue,
+    )
 
 
 def _normalize_candidate_paths(
@@ -843,9 +906,10 @@ def _normalize_candidate_paths(
     *,
     base_url: str | None = None,
     base_is_external: bool = False,
+    prepared_base: _PreparedDocumentBase | None = None,
 ) -> tuple[str, AuditIssue | None]:
     """Resolve one local HTML reference against exact-case files and Rapadura clean URLs."""
-    ref = raw_ref.strip()
+    ref = raw_ref.strip(URL_ASCII_TRIM)
     if "{{" in ref or "${" in ref:
         return "skip", None
 
@@ -879,34 +943,27 @@ def _normalize_candidate_paths(
             )
         return "skip", None
 
-    if base_is_external:
-        return "skip", None
-
-    doc_url = _doc_url_for_rel_path(html_rel)
-    effective_base_url = base_url or doc_url
-    try:
-        base_parts = urlsplit(effective_base_url)
-    except ValueError as exc:
-        return "error", AuditIssue(
-            code="malformed_url",
-            message=f"Malformed <base href> {effective_base_url!r}: {exc}",
-        )
-
-    if base_parts.scheme.lower() not in ("http", "https") or not base_parts.netloc:
-        if not parts.path and not parts.query:
+    if prepared_base is not None:
+        if prepared_base.base_is_external:
             return "skip", None
-        return "error", AuditIssue(
-            code="unresolvable_opaque_base",
-            message=f"Reference {ref!r} cannot resolve against opaque <base href> {effective_base_url!r}",
-        )
-
-    norm_base_path = _normalize_encoded_dot_segments(base_parts.path)
-    if norm_base_path != base_parts.path:
-        try:
-            effective_base_url = urljoin(
-                doc_url,
-                urlunsplit((base_parts.scheme, base_parts.netloc, norm_base_path, base_parts.query, base_parts.fragment)),
+        if prepared_base.base_is_opaque:
+            if not parts.path and not parts.query:
+                return "skip", None
+            return "error", AuditIssue(
+                code="unresolvable_opaque_base",
+                message=f"Reference {ref!r} cannot resolve against opaque <base href> {prepared_base.base_url!r}",
             )
+        doc_path = prepared_base.doc_path
+        effective_base_url = prepared_base.base_url
+        base_parts = prepared_base.base_parts
+        base_dir_depth = prepared_base.base_dir_depth
+    else:
+        if base_is_external:
+            return "skip", None
+
+        doc_url = _doc_url_for_rel_path(html_rel)
+        effective_base_url = base_url or doc_url
+        try:
             base_parts = urlsplit(effective_base_url)
         except ValueError as exc:
             return "error", AuditIssue(
@@ -914,7 +971,31 @@ def _normalize_candidate_paths(
                 message=f"Malformed <base href> {effective_base_url!r}: {exc}",
             )
 
-    doc_path = urlsplit(doc_url).path
+        if base_parts.scheme.lower() not in ("http", "https") or not base_parts.netloc:
+            if not parts.path and not parts.query:
+                return "skip", None
+            return "error", AuditIssue(
+                code="unresolvable_opaque_base",
+                message=f"Reference {ref!r} cannot resolve against opaque <base href> {effective_base_url!r}",
+            )
+
+        norm_base_path = _normalize_encoded_dot_segments(base_parts.path)
+        if norm_base_path != base_parts.path:
+            try:
+                effective_base_url = urljoin(
+                    doc_url,
+                    urlunsplit((base_parts.scheme, base_parts.netloc, norm_base_path, base_parts.query, base_parts.fragment)),
+                )
+                base_parts = urlsplit(effective_base_url)
+            except ValueError as exc:
+                return "error", AuditIssue(
+                    code="malformed_url",
+                    message=f"Malformed <base href> {effective_base_url!r}: {exc}",
+                )
+        doc_path = urlsplit(doc_url).path
+        base_dir_path = base_parts.path if base_parts.path.endswith("/") else posixpath.dirname(base_parts.path)
+        base_dir_depth = sum(1 for seg in base_dir_path.split("/") if seg and seg != ".")
+
     path_only = _normalize_encoded_dot_segments(parts.path)
     if not path_only:
         if base_parts.path == doc_path:
@@ -935,10 +1016,8 @@ def _normalize_candidate_paths(
                 else:
                     depth += 1
         else:
-            base_dir_path = base_parts.path if base_parts.path.endswith("/") else posixpath.dirname(base_parts.path)
-            base_parts_list = [seg for seg in base_dir_path.split("/") if seg and seg != "."]
             rel_parts = [seg for seg in path_only.split("/") if seg and seg != "."]
-            depth = len(base_parts_list)
+            depth = base_dir_depth
             for seg in rel_parts:
                 if seg == "..":
                     depth -= 1
@@ -1009,6 +1088,31 @@ def _normalize_candidate_paths(
     )
 
 
+def _estimate_inline_mcp_request_bytes(site_dir: Path, rel_files: list[str]) -> int | None:
+    """Measure the serialized JSON-RPC publish_site payload size including envelope and JSON escaping."""
+    inline_files: list[dict[str, str]] = []
+    for rel_file in rel_files:
+        try:
+            content = (site_dir / rel_file).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            return None
+        inline_files.append({"path": rel_file, "content": content})
+    payload = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {
+            "name": "publish_site",
+            "arguments": {
+                "site": "a" * 63,
+                "request_key": "00000000-0000-0000-0000-000000000000",
+                "files": inline_files,
+            },
+        },
+    }
+    return len(json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
+
+
 def audit_site(
     site_dir: Path,
     *,
@@ -1022,14 +1126,20 @@ def audit_site(
     errors: list[AuditIssue] = []
     warnings: list[AuditIssue] = []
 
-    display_site_dir = _safe_display_path(str(site_dir))
+    site_dir_raw = str(site_dir)
+    try:
+        site_dir_raw.encode("utf-8")
+        site_dir_is_utf8 = True
+    except UnicodeEncodeError:
+        site_dir_is_utf8 = False
+    display_site_dir = site_dir_raw if site_dir_is_utf8 else _safe_display_path(site_dir_raw)
 
     if site_dir.is_symlink():
         msg = f"Site root must not be a symlink: {display_site_dir}"
         errors.append(AuditIssue(code="symlink_forbidden", path=display_site_dir, message="Site root must not be a symlink"))
         return {
             "ok": False,
-            "site_dir": display_site_dir,
+            "site_dir": site_dir_raw,
             "detected_framework": detected_framework,
             "summary": {"file_count": 0, "total_bytes": 0, "binary_count": 0},
             "transport_recommendation": {"mode": "unavailable", "reason": msg},
@@ -1044,13 +1154,25 @@ def audit_site(
         errors.append(AuditIssue(code="missing_directory", message=msg, path=display_site_dir))
         return {
             "ok": False,
-            "site_dir": display_site_dir,
+            "site_dir": site_dir_raw,
             "detected_framework": detected_framework,
             "summary": {"file_count": 0, "total_bytes": 0, "binary_count": 0},
             "transport_recommendation": {"mode": "unavailable", "reason": msg},
             "errors": [e.to_dict() for e in errors],
             "warnings": [],
         }
+
+    if not site_dir_is_utf8:
+        errors.append(
+            AuditIssue(
+                code="invalid_directory_encoding",
+                path=display_site_dir,
+                message=(
+                    f"Site directory path '{display_site_dir}' contains non-UTF-8 bytes; "
+                    "rename the directory to valid UTF-8 before publishing"
+                ),
+            )
+        )
 
     exact_files: set[str] = set()
     lower_map: dict[str, str] = {}
@@ -1065,6 +1187,7 @@ def audit_site(
     has_404_html = False
     has_redirects = False
     redirects_rel: str | None = None
+    all_valid_utf8_names = True
 
     def _on_walk_error(exc: OSError) -> None:
         bad_path = exc.filename or ""
@@ -1145,6 +1268,7 @@ def audit_site(
             total_bytes += size
 
             if not has_valid_utf8_name:
+                all_valid_utf8_names = False
                 errors.append(
                     AuditIssue(
                         code="invalid_filename_encoding",
@@ -1311,7 +1435,7 @@ def audit_site(
         display_html_rel = _safe_display_path(html_rel)
         html_path = site_dir / html_rel
         try:
-            _doc_url_for_rel_path(html_rel)
+            doc_url = _doc_url_for_rel_path(html_rel)
         except UnicodeEncodeError:
             errors.append(
                 AuditIssue(
@@ -1344,7 +1468,7 @@ def audit_site(
         parser = _LinkExtractor()
         parser.feed(html_text)
         parser.close()
-        base_url, base_is_external, base_issue = _resolve_document_base(parser.base_href, html_rel)
+        prepared_base, base_issue = _prepare_document_base(parser.base_href, html_rel, doc_url=doc_url)
         if base_issue is not None:
             base_issue.path = display_html_rel
             base_issue.line = parser.base_line
@@ -1358,8 +1482,7 @@ def audit_site(
                 item.tag,
                 exact_files,
                 lower_map,
-                base_url=base_url,
-                base_is_external=base_is_external,
+                prepared_base=prepared_base,
             )
             if status == "error" and issue is not None:
                 issue.path = display_html_rel
@@ -1367,15 +1490,46 @@ def audit_site(
                 errors.append(issue)
 
     inline_limit_bytes = inline_threshold_kb * 1024
-    if total_bytes > inline_limit_bytes or file_count > 50 or binary_count > 0:
+    encoded_inline_bytes: int | None = None
+    if (
+        site_dir_is_utf8
+        and all_valid_utf8_names
+        and total_bytes <= inline_limit_bytes
+        and file_count <= 50
+        and binary_count == 0
+    ):
+        encoded_inline_bytes = _estimate_inline_mcp_request_bytes(site_dir, sorted(exact_files))
+
+    if not site_dir_is_utf8:
+        transport: dict[str, object] = {
+            "mode": "unavailable",
+            "reason": (
+                f"Site directory path '{display_site_dir}' contains non-UTF-8 bytes; "
+                "rename the directory to valid UTF-8 before publishing"
+            ),
+        }
+    elif (
+        total_bytes > inline_limit_bytes
+        or file_count > 50
+        or binary_count > 0
+        or not all_valid_utf8_names
+        or encoded_inline_bytes is None
+        or encoded_inline_bytes > inline_limit_bytes
+    ):
         reasons: list[str] = []
         if total_bytes > inline_limit_bytes:
             reasons.append(f"total size {total_bytes / 1024:.1f} KiB > {inline_threshold_kb} KiB")
+        elif encoded_inline_bytes is not None and encoded_inline_bytes > inline_limit_bytes:
+            reasons.append(f"encoded MCP payload {encoded_inline_bytes / 1024:.1f} KiB > {inline_threshold_kb} KiB")
+        elif encoded_inline_bytes is None and all_valid_utf8_names:
+            reasons.append("could not encode files as inline UTF-8 JSON payload")
+        if not all_valid_utf8_names:
+            reasons.append("non-UTF-8 filename(s) present")
         if file_count > 50:
             reasons.append(f"{file_count} files > 50")
         if binary_count > 0:
             reasons.append(f"{binary_count} binary or non-UTF-8 asset(s)")
-        publish_cmd = f"rapadura publish {shlex.quote(display_site_dir)} --site <slug> --json"
+        publish_cmd = f"rapadura publish {shlex.quote(site_dir_raw)} --site <slug> --json"
         transport = {
             "mode": "cli_or_stdio",
             "reason": "; ".join(reasons),
@@ -1393,12 +1547,15 @@ def audit_site(
     else:
         transport = {
             "mode": "hosted_inline_ok",
-            "reason": f"{file_count} text files totaling {total_bytes} bytes fit cleanly inline",
+            "reason": (
+                f"{file_count} text files totaling {total_bytes} bytes "
+                f"({encoded_inline_bytes} bytes JSON-RPC inline) fit cleanly within {inline_threshold_kb} KiB"
+            ),
         }
 
     return {
         "ok": len(errors) == 0,
-        "site_dir": display_site_dir,
+        "site_dir": site_dir_raw,
         "detected_framework": detected_framework,
         "summary": {
             "file_count": file_count,
@@ -1422,7 +1579,7 @@ def _format_human(report: dict[str, object]) -> str:
     assert isinstance(transport, dict)
     lines = [
         f"Rapadura static-site preflight: {'PASS' if report['ok'] else 'FAIL'}",
-        f"Site directory: {report['site_dir']}",
+        f"Site directory: {_safe_display_path(str(report['site_dir']))}",
     ]
     if report.get("detected_framework"):
         lines.append(f"Detected framework: {report['detected_framework']}")
@@ -1471,7 +1628,7 @@ def main(argv: list[str] | None = None) -> int:
         msg = f"Could not resolve site directory path {display_arg_dir!r}: {exc}"
         report = {
             "ok": False,
-            "site_dir": display_arg_dir,
+            "site_dir": args.directory,
             "detected_framework": None,
             "summary": {"file_count": 0, "total_bytes": 0, "binary_count": 0},
             "transport_recommendation": {"mode": "unavailable", "reason": msg},
