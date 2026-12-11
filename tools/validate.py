@@ -116,6 +116,9 @@ def validate_catalog_files(catalog: Catalog, root: Path, errors: list[str]) -> N
             errors.append(f"service {sid}: endpointPath must start with /mcp")
         if not (root / "skills" / svc.get("skill", "") / "SKILL.md").is_file():
             errors.append(f"service {sid}: missing skill skills/{svc.get('skill')}/SKILL.md")
+        for wf_skill in svc.get("workflowSkills", []):
+            if not (root / "skills" / wf_skill / "SKILL.md").is_file():
+                errors.append(f"service {sid}: missing workflowSkill skills/{wf_skill}/SKILL.md")
 
     platform_ids: set[str] = set()
     for plat in catalog.platforms:
@@ -280,6 +283,41 @@ def validate_schemas(catalog: Catalog, root: Path, errors: list[str]) -> None:
         if cfg.get("url") != expected or cfg.get("type") != "http":
             errors.append(f"VS Code deeplink payload mismatch: {cfg!r}")
 
+    def _json_strings(node: object) -> list[str]:
+        if isinstance(node, str):
+            return [node]
+        if isinstance(node, list):
+            out: list[str] = []
+            for item in node:
+                out.extend(_json_strings(item))
+            return out
+        if isinstance(node, dict):
+            out = []
+            for val in node.values():
+                out.extend(_json_strings(val))
+            return out
+        return []
+
+    # Do not bundle `rapadura-pages` in plugins whose MCP config only connects `/mcp`.
+    platforms_dir = root / "platforms"
+    if platforms_dir.is_dir():
+        for skills_dir in sorted(platforms_dir.rglob("skills")):
+            if not skills_dir.is_dir() or not (skills_dir / "rapadura-pages").is_dir():
+                continue
+            plugin_root = skills_dir.parent
+            mcp_cfgs = [
+                plugin_root / cfg_name
+                for cfg_name in ("mcp.json", ".mcp.json", "mcp_config.json", "gemini-extension.json")
+                if (plugin_root / cfg_name).is_file()
+            ]
+            if mcp_cfgs and not any(
+                pages_url in _json_strings(json.loads(cfg.read_text(encoding="utf-8")))
+                for cfg in mcp_cfgs
+            ):
+                errors.append(
+                    f"{(skills_dir / 'rapadura-pages').relative_to(root)}: bundles rapadura-pages skill without configuring {pages_url}"
+                )
+
 
 def validate_skills(catalog: Catalog, root: Path, errors: list[str]) -> None:
     canonical_dir = root / "skills"
@@ -301,16 +339,21 @@ def validate_skills(catalog: Catalog, root: Path, errors: list[str]) -> None:
         canonical_names.add(skill_dir.name)
 
     expected_skills = {svc["skill"] for svc in catalog.services if svc.get("skill")}
+    for svc in catalog.services:
+        expected_skills.update(svc.get("workflowSkills", []))
     if canonical_names != expected_skills:
         errors.append(
             f"unexpected canonical skills set: {sorted(canonical_names)} (want {sorted(expected_skills)})"
         )
 
+    def _is_ignored_artifact(path: Path) -> bool:
+        return "__pycache__" in path.parts or path.suffix in {".pyc", ".pyo"} or path.name == ".DS_Store"
+
     canonical_files = {
         skill_name: {
             p.relative_to(canonical_dir / skill_name): p.read_bytes()
             for p in sorted((canonical_dir / skill_name).rglob("*"))
-            if p.is_file()
+            if p.is_file() and not _is_ignored_artifact(p)
         }
         for skill_name in canonical_names
     }
@@ -339,7 +382,7 @@ def validate_skills(catalog: Catalog, root: Path, errors: list[str]) -> None:
             actual = {
                 p.relative_to(child): p.read_bytes()
                 for p in sorted(child.rglob("*"))
-                if p.is_file()
+                if p.is_file() and not _is_ignored_artifact(p)
             }
             expected = canonical_files[child.name]
             extra = set(actual) - set(expected)

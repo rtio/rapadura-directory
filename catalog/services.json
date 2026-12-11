@@ -86,6 +86,11 @@
       "plan_change"
     ],
     "uiViews": [],
-    "skill": "rapadura-sites"
+    "skill": "rapadura-sites",
+    "workflowSkills": [
+      "rapadura-deploy-site",
+      "rapadura-redirects-and-domains",
+      "rapadura-debug-and-rollback"
+    ]
   }
 ]

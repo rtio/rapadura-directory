@@ -1,6 +1,6 @@
 # Rapadura for OpenAI Codex
 
-Connects Codex to `https://agents.rapadura.net/mcp` via OAuth 2.1 (`mcp` scope) alongside `rapadura-sites` and `rapadura-pages` skills.
+Connects Codex to `https://agents.rapadura.net/mcp` via OAuth 2.1 (`mcp` scope) alongside `rapadura-sites` and the static-site deploy, redirects/domains, and rollback workflow skills.
 
 ## Install via Codex marketplace
 

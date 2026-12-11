@@ -1,6 +1,6 @@
 # Rapadura for Cursor
 
-Connects Cursor to `https://agents.rapadura.net/mcp` over Streamable HTTP with OAuth 2.1 + Dynamic Client Registration and bundles both Rapadura Agent Skills plus safety rules.
+Connects Cursor to `https://agents.rapadura.net/mcp` over Streamable HTTP with OAuth 2.1 + Dynamic Client Registration and bundles `rapadura-sites`, static-site deploy/redirects/rollback workflow skills, and safety rules.
 
 ## Local testing
 

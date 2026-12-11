@@ -8,7 +8,7 @@ Status: **Prepared / validated with `agy plugin validate --strict`** (ready for 
   - `plugin.json` (`displayName`, `suggestedPrompts`, `logo`, `skills: ["./skills"]`)
   - `mcp_config.json` (`url: "https://agents.rapadura.net/mcp"`, Streamable HTTP)
   - `rules/AGENTS.md` (consolidated safety & idempotency rules)
-  - `skills/rapadura-sites/` and `skills/rapadura-pages/`
+  - `skills/rapadura-sites/`, `skills/rapadura-deploy-site/`, `skills/rapadura-redirects-and-domains/`, and `skills/rapadura-debug-and-rollback/`
   - `assets/icon.svg`
 - Deterministic release archive (`tools/build_packages.py`): `rapadura-antigravity-vX.Y.Z.zip`
 

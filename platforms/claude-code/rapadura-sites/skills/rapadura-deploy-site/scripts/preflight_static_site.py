@@ -1,0 +1,893 @@
+#!/usr/bin/env python3
+"""Preflight audit for local static site build directories before publishing to Rapadura."""
+
+from __future__ import annotations
+
+import argparse
+from dataclasses import dataclass, field
+from html.parser import HTMLParser
+import json
+import os
+from pathlib import Path
+import posixpath
+import re
+import sys
+from urllib.parse import urlsplit
+
+MAX_FILES_DEFAULT = 20000
+MAX_FILE_MB_DEFAULT = 100
+MAX_TOTAL_MB_DEFAULT = 100
+INLINE_THRESHOLD_KB_DEFAULT = 512
+MAX_SECRET_SCAN_BYTES = 2 * 1024 * 1024
+MAX_HTML_SCAN_BYTES = 5 * 1024 * 1024
+
+FORBIDDEN_SERVER_EXTENSIONS = {
+    ".php",
+    ".phtml",
+    ".phar",
+    ".cgi",
+    ".pl",
+    ".py",
+    ".rb",
+    ".sh",
+    ".asp",
+    ".aspx",
+    ".jsp",
+    ".cfm",
+}
+
+FORBIDDEN_SERVER_FILENAMES = {
+    ".htaccess",
+    "wp-config.php",
+}
+
+FORBIDDEN_SENSITIVE_EXTENSIONS = {
+    ".pem",
+    ".key",
+    ".p12",
+    ".pfx",
+    ".sqlite",
+    ".sqlite3",
+    ".db",
+}
+
+FORBIDDEN_SENSITIVE_FILENAMES = {
+    "id_rsa",
+    "id_ed25519",
+    "id_ecdsa",
+}
+
+FORBIDDEN_REPO_DIRS = {
+    ".git",
+    "node_modules",
+}
+
+ALLOWED_ENV_EXAMPLES = {
+    ".env.example",
+    ".env.sample",
+    ".env.template",
+}
+
+JUNK_OR_LOCK_FILENAMES = {
+    ".ds_store",
+    "thumbs.db",
+    "package-lock.json",
+    "pnpm-lock.yaml",
+    "yarn.lock",
+    "bun.lockb",
+}
+
+STATIC_ASSET_EXTENSIONS = {
+    ".css",
+    ".js",
+    ".mjs",
+    ".map",
+    ".wasm",
+    ".webmanifest",
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".gif",
+    ".svg",
+    ".webp",
+    ".avif",
+    ".ico",
+    ".woff",
+    ".woff2",
+    ".ttf",
+    ".otf",
+    ".mp4",
+    ".webm",
+    ".pdf",
+    ".json",
+    ".xml",
+    ".txt",
+}
+
+BINARY_ASSET_EXTENSIONS = {
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".gif",
+    ".webp",
+    ".avif",
+    ".ico",
+    ".woff",
+    ".woff2",
+    ".ttf",
+    ".otf",
+    ".mp4",
+    ".webm",
+    ".pdf",
+    ".wasm",
+}
+
+LOCALHOST_HOSTS = {
+    "localhost",
+    "127.0.0.1",
+    "0.0.0.0",
+    "::1",
+}
+
+SKIP_URI_SCHEMES = {
+    "mailto",
+    "tel",
+    "javascript",
+    "data",
+    "blob",
+    "sms",
+}
+
+GENERATOR_MARKERS: tuple[tuple[str, tuple[str, ...], str], ...] = (
+    ("Vite", ("vite.config.ts", "vite.config.js", "vite.config.mjs", "vite.config.cjs", "vite.config.mts"), "dist"),
+    ("Astro", ("astro.config.mjs", "astro.config.ts", "astro.config.js", "astro.config.mts"), "dist"),
+    ("Next.js (static export)", ("next.config.mjs", "next.config.ts", "next.config.js", "next.config.cjs"), "out"),
+    ("Hugo", ("hugo.toml", "hugo.yaml", "hugo.json", "config.toml"), "public"),
+    ("Eleventy", ("eleventy.config.js", "eleventy.config.mjs", "eleventy.config.cjs", ".eleventy.js"), "_site"),
+    ("Jekyll", ("_config.yml", "_config.yaml"), "_site"),
+)
+
+# Constructed dynamically so secret scanners do not false-positive on detector definitions.
+SECRET_REGEXES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("rapadura_live_token", re.compile(r"rpd_" + r"live_[A-Za-z0-9_-]{8,}")),
+    ("github_token", re.compile(r"\b(?:gh" + r"[pou]|gh" + r"[sr])_[A-Za-z0-9]{20,}\b")),
+    ("github_fine_grained_pat", re.compile(r"\bgithub_" + r"pat_[A-Za-z0-9_]{20,}\b")),
+    ("aws_access_key", re.compile(r"\bAK" + r"IA[0-9A-Z]{16}\b")),
+    ("pem_private_key", re.compile(r"-----BEGIN (?:[A-Z0-9 ]+ )?" + r"PRIVATE KEY-----")),
+)
+
+HASHED_FILENAME_RE = re.compile(r"(?:^|[._-])[0-9a-fA-F]{6,}(?:[._-]|$)")
+
+
+@dataclass
+class AuditIssue:
+    code: str
+    message: str
+    path: str = ""
+    line: int | None = None
+
+    def to_dict(self) -> dict[str, object]:
+        item: dict[str, object] = {"code": self.code, "message": self.message}
+        if self.path:
+            item["path"] = self.path
+        if self.line is not None:
+            item["line"] = self.line
+        return item
+
+
+@dataclass
+class HtmlRef:
+    tag: str
+    attr: str
+    value: str
+    line: int
+
+
+class _LinkExtractor(HTMLParser):
+    TAG_ATTRS = {
+        "a": ("href",),
+        "link": ("href",),
+        "script": ("src",),
+        "img": ("src",),
+        "source": ("src",),
+        "video": ("src", "poster"),
+        "audio": ("src",),
+    }
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.refs: list[HtmlRef] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        tag_lower = tag.lower()
+        target_attrs = self.TAG_ATTRS.get(tag_lower)
+        if not target_attrs:
+            return
+        line, _ = self.getpos()
+        attr_map = {k.lower(): v for k, v in attrs if k}
+        if tag_lower == "link":
+            rel = (attr_map.get("rel") or "").lower().split()
+            if any(r in rel for r in ("preconnect", "dns-prefetch")):
+                return
+        for attr_name in target_attrs:
+            val = attr_map.get(attr_name)
+            if val is not None:
+                self.refs.append(HtmlRef(tag=tag_lower, attr=attr_name, value=val, line=line))
+
+
+@dataclass
+class RedirectParseResult:
+    errors: list[AuditIssue] = field(default_factory=list)
+    warnings: list[AuditIssue] = field(default_factory=list)
+    sources: set[str] = field(default_factory=set)
+    has_spa_fallback: bool = False
+
+
+def parse_redirects_text(text: str, rel_path: str = "_redirects") -> RedirectParseResult:
+    """Validate Rapadura `_redirects` rules (exact rules + optional single SPA fallback)."""
+    result = RedirectParseResult()
+    seen_sources: dict[str, int] = {}
+    local_edges: dict[str, tuple[str, int]] = {}
+    spa_count = 0
+
+    for lineno, raw_line in enumerate(text.splitlines(), start=1):
+        stripped = raw_line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        parts = stripped.split()
+        if len(parts) not in (2, 3):
+            result.errors.append(
+                AuditIssue(
+                    code="invalid_redirect_syntax",
+                    path=rel_path,
+                    line=lineno,
+                    message=f"Expected 'source target [301|302]' (got {len(parts)} fields)",
+                )
+            )
+            continue
+
+        source, target = parts[0], parts[1]
+        status = parts[2] if len(parts) == 3 else "302"
+
+        if source == "/*":
+            spa_count += 1
+            if parts != ["/*", "/index.html", "200"]:
+                result.errors.append(
+                    AuditIssue(
+                        code="invalid_spa_fallback",
+                        path=rel_path,
+                        line=lineno,
+                        message="SPA wildcard rule must be exact: '/* /index.html 200'",
+                    )
+                )
+            elif spa_count > 1:
+                result.errors.append(
+                    AuditIssue(
+                        code="duplicate_spa_fallback",
+                        path=rel_path,
+                        line=lineno,
+                        message="SPA fallback '/* /index.html 200' may appear at most once",
+                    )
+                )
+            else:
+                result.has_spa_fallback = True
+            continue
+
+        if "*" in source:
+            result.errors.append(
+                AuditIssue(
+                    code="wildcard_not_supported",
+                    path=rel_path,
+                    line=lineno,
+                    message=f"Wildcards are unsupported outside '/* /index.html 200' (got {source!r})",
+                )
+            )
+            continue
+
+        if status not in ("301", "302"):
+            result.errors.append(
+                AuditIssue(
+                    code="invalid_redirect_status",
+                    path=rel_path,
+                    line=lineno,
+                    message=f"Redirect status must be 301 or 302 (got {status!r})",
+                )
+            )
+            continue
+
+        if not source.startswith("/"):
+            result.errors.append(
+                AuditIssue(
+                    code="invalid_redirect_source",
+                    path=rel_path,
+                    line=lineno,
+                    message=f"Redirect source must start with '/' (got {source!r})",
+                )
+            )
+            continue
+
+        if source == "/_redirects":
+            result.errors.append(
+                AuditIssue(
+                    code="reserved_redirect_source",
+                    path=rel_path,
+                    line=lineno,
+                    message="Source '/_redirects' is reserved and cannot be redirected",
+                )
+            )
+            continue
+
+        if not (target.startswith("/") or target.startswith("http://") or target.startswith("https://")):
+            result.errors.append(
+                AuditIssue(
+                    code="invalid_redirect_target",
+                    path=rel_path,
+                    line=lineno,
+                    message=f"Redirect target must start with '/', 'http://', or 'https://' (got {target!r})",
+                )
+            )
+            continue
+
+        if source in seen_sources:
+            result.errors.append(
+                AuditIssue(
+                    code="duplicate_redirect_source",
+                    path=rel_path,
+                    line=lineno,
+                    message=f"Duplicate redirect source {source!r} (first seen on line {seen_sources[source]})",
+                )
+            )
+            continue
+
+        seen_sources[source] = lineno
+        result.sources.add(source)
+
+        if target == source:
+            result.errors.append(
+                AuditIssue(
+                    code="redirect_self_loop",
+                    path=rel_path,
+                    line=lineno,
+                    message=f"Self-redirect detected for {source!r}",
+                )
+            )
+            continue
+
+        if target.startswith("/"):
+            local_edges[source] = (target, lineno)
+
+    # Detect multi-hop cycles among local redirects.
+    for start_node in sorted(local_edges):
+        visited: set[str] = {start_node}
+        curr = start_node
+        while curr in local_edges:
+            nxt, line_no = local_edges[curr]
+            if nxt in visited:
+                result.errors.append(
+                    AuditIssue(
+                        code="redirect_cycle",
+                        path=rel_path,
+                        line=line_no,
+                        message=f"Redirect cycle detected involving {start_node!r} -> {nxt!r}",
+                    )
+                )
+                break
+            visited.add(nxt)
+            curr = nxt
+
+    return result
+
+
+def detect_site_directory(base_dir: Path) -> tuple[str | None, Path]:
+    """Detect common static generator build directory under base_dir."""
+    if not base_dir.is_dir():
+        return None, base_dir
+    for framework, markers, out_rel in GENERATOR_MARKERS:
+        if any((base_dir / marker).is_file() for marker in markers):
+            return framework, base_dir / out_rel
+    if (base_dir / "index.html").is_file():
+        return "Plain static folder", base_dir
+    return None, base_dir
+
+
+def _scan_text_secrets(raw: bytes, rel_path: str, errors: list[AuditIssue]) -> None:
+    if len(raw) > MAX_SECRET_SCAN_BYTES or b"\x00" in raw:
+        return
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return
+    for lineno, line in enumerate(text.splitlines(), start=1):
+        for secret_kind, regex in SECRET_REGEXES:
+            if regex.search(line):
+                errors.append(
+                    AuditIssue(
+                        code="secret_detected",
+                        path=rel_path,
+                        line=lineno,
+                        message=f"Potential secret ({secret_kind}) must never be published in static assets",
+                    )
+                )
+
+
+def _normalize_candidate_paths(
+    raw_ref: str,
+    html_rel: str,
+    redirect_sources: set[str],
+    has_spa_fallback: bool,
+    tag: str,
+    exact_files: set[str],
+    lower_map: dict[str, str],
+) -> tuple[str, AuditIssue | None]:
+    """Resolve one local HTML reference against exact-case files and Rapadura clean URLs."""
+    ref = raw_ref.strip()
+    if not ref or ref.startswith("#"):
+        return "skip", None
+    if "{{" in ref or "${" in ref:
+        return "skip", None
+
+    parts = urlsplit(ref)
+    if parts.scheme:
+        scheme = parts.scheme.lower()
+        if scheme in SKIP_URI_SCHEMES:
+            return "skip", None
+        host = (parts.hostname or "").lower()
+        if host in LOCALHOST_HOSTS:
+            return "error", AuditIssue(
+                code="localhost_reference",
+                message=f"Reference points to local host ({ref!r}), which will fail in production",
+            )
+        if scheme in ("http", "https"):
+            return "skip", None
+        return "skip", None
+
+    if parts.netloc:
+        host = (parts.hostname or "").lower()
+        if host in LOCALHOST_HOSTS:
+            return "error", AuditIssue(
+                code="localhost_reference",
+                message=f"Reference points to local host ({ref!r}), which will fail in production",
+            )
+        return "skip", None
+
+    path_only = parts.path
+    if not path_only:
+        return "skip", None
+
+    if path_only.startswith("/"):
+        joined = path_only.lstrip("/")
+        norm = posixpath.normpath("/" + joined).lstrip("/")
+        # Detect root escape such as /../secret
+        raw_parts = [seg for seg in path_only.split("/") if seg and seg != "."]
+        depth = 0
+        for seg in raw_parts:
+            if seg == "..":
+                depth -= 1
+                if depth < 0:
+                    return "error", AuditIssue(
+                        code="path_traversal",
+                        message=f"Reference {ref!r} escapes site root with '..'",
+                    )
+            else:
+                depth += 1
+        rel_target = "" if norm == "." else norm
+    else:
+        html_parent = posixpath.dirname(html_rel)
+        base_parts = [seg for seg in html_parent.split("/") if seg and seg != "."]
+        rel_parts = [seg for seg in path_only.split("/") if seg and seg != "."]
+        depth = len(base_parts)
+        for seg in rel_parts:
+            if seg == "..":
+                depth -= 1
+                if depth < 0:
+                    return "error", AuditIssue(
+                        code="path_traversal",
+                        message=f"Relative reference {ref!r} escapes site root with '..'",
+                    )
+            else:
+                depth += 1
+        combined = posixpath.join(html_parent, path_only) if html_parent else path_only
+        norm = posixpath.normpath(combined)
+        rel_target = "" if norm == "." else norm
+
+    if rel_target == "_redirects":
+        return "error", AuditIssue(
+            code="broken_local_reference",
+            message="Reference points to '/_redirects', which Rapadura never serves publicly",
+        )
+
+    is_dir_ref = path_only.endswith("/") or rel_target == ""
+    candidates: list[str] = []
+    if is_dir_ref:
+        candidates.append("index.html" if not rel_target else f"{rel_target}/index.html")
+    else:
+        candidates.append(rel_target)
+        if not rel_target.endswith(".html"):
+            candidates.append(f"{rel_target}.html")
+        candidates.append(f"{rel_target}/index.html")
+
+    slash_path = "/" + rel_target
+    if slash_path in redirect_sources or (path_only.endswith("/") and f"/{rel_target}/" in redirect_sources):
+        return "ok", None
+
+    for cand in candidates:
+        if cand in exact_files:
+            return "ok", None
+
+    for cand in candidates:
+        matched = lower_map.get(cand.lower())
+        if matched is not None and matched != cand:
+            return "error", AuditIssue(
+                code="case_mismatch",
+                message=(
+                    f"Case mismatch for {ref!r}: HTML references {cand!r} but disk has {matched!r} "
+                    "(works on macOS/Windows, returns 404 on Linux)"
+                ),
+            )
+
+    ext = posixpath.splitext(rel_target)[1].lower()
+    if has_spa_fallback and tag == "a" and ext not in STATIC_ASSET_EXTENSIONS:
+        return "ok", None
+
+    return "error", AuditIssue(
+        code="broken_local_reference",
+        message=f"Broken local reference {ref!r} (no matching file at {candidates[0]!r})",
+    )
+
+
+def audit_site(
+    site_dir: Path,
+    *,
+    max_files: int = MAX_FILES_DEFAULT,
+    max_file_mb: int = MAX_FILE_MB_DEFAULT,
+    max_total_mb: int = MAX_TOTAL_MB_DEFAULT,
+    inline_threshold_kb: int = INLINE_THRESHOLD_KB_DEFAULT,
+    detected_framework: str | None = None,
+) -> dict[str, object]:
+    """Run full preflight audit against a static output directory."""
+    errors: list[AuditIssue] = []
+    warnings: list[AuditIssue] = []
+
+    if not site_dir.exists() or not site_dir.is_dir():
+        msg = f"Static site directory not found: {site_dir}"
+        if detected_framework:
+            msg += f" (detected {detected_framework}; run your build command first)"
+        errors.append(AuditIssue(code="missing_directory", message=msg, path=str(site_dir)))
+        return {
+            "ok": False,
+            "site_dir": str(site_dir),
+            "detected_framework": detected_framework,
+            "summary": {"file_count": 0, "total_bytes": 0, "binary_count": 0},
+            "transport_recommendation": {"mode": "unavailable", "reason": msg},
+            "errors": [e.to_dict() for e in errors],
+            "warnings": [],
+        }
+
+    if site_dir.is_symlink():
+        errors.append(AuditIssue(code="symlink_forbidden", path=str(site_dir), message="Site root must not be a symlink"))
+
+    exact_files: set[str] = set()
+    lower_map: dict[str, str] = {}
+    html_files: list[str] = []
+    unhashed_top_assets: list[str] = []
+    file_count = 0
+    binary_count = 0
+    total_bytes = 0
+    max_file_bytes = max_file_mb * 1024 * 1024
+    max_total_bytes = max_total_mb * 1024 * 1024
+    has_404_html = False
+    redirects_rel: str | None = None
+
+    for dirpath, dirnames, filenames in os.walk(site_dir, topdown=True, followlinks=False):
+        dir_p = Path(dirpath)
+        rel_dir = "" if dir_p == site_dir else dir_p.relative_to(site_dir).as_posix()
+
+        kept_dirs: list[str] = []
+        for dname in sorted(dirnames):
+            child_dir = dir_p / dname
+            rel_child = f"{rel_dir}/{dname}" if rel_dir else dname
+            if child_dir.is_symlink():
+                errors.append(AuditIssue(code="symlink_forbidden", path=rel_child, message=f"Symlink directory forbidden: {rel_child}"))
+                continue
+            if dname in FORBIDDEN_REPO_DIRS:
+                errors.append(
+                    AuditIssue(
+                        code="forbidden_directory",
+                        path=rel_child,
+                        message=f"Repository or dependency directory '{dname}' must not be published",
+                    )
+                )
+                continue
+            kept_dirs.append(dname)
+        dirnames[:] = kept_dirs
+
+        for fname in sorted(filenames):
+            file_p = dir_p / fname
+            rel_file = f"{rel_dir}/{fname}" if rel_dir else fname
+            if file_p.is_symlink():
+                errors.append(AuditIssue(code="symlink_forbidden", path=rel_file, message=f"Symlink file forbidden: {rel_file}"))
+                continue
+
+            exact_files.add(rel_file)
+            lower_map.setdefault(rel_file.lower(), rel_file)
+            file_count += 1
+            size = file_p.stat().st_size
+            total_bytes += size
+
+            if size > max_file_bytes:
+                errors.append(
+                    AuditIssue(
+                        code="file_too_large",
+                        path=rel_file,
+                        message=f"File size ({size} bytes) exceeds {max_file_mb} MB per-file limit",
+                    )
+                )
+
+            fname_lower = fname.lower()
+            ext_lower = Path(fname).suffix.lower()
+
+            if rel_file == "404.html":
+                has_404_html = True
+            if rel_file == "_redirects":
+                redirects_rel = rel_file
+
+            if fname_lower in FORBIDDEN_SERVER_FILENAMES or ext_lower in FORBIDDEN_SERVER_EXTENSIONS:
+                errors.append(
+                    AuditIssue(
+                        code="server_code_forbidden",
+                        path=rel_file,
+                        message="Rapadura static hotsites do not execute server-side scripts or .htaccess files",
+                    )
+                )
+
+            if fname_lower == ".env" or (fname_lower.startswith(".env.") and fname_lower not in ALLOWED_ENV_EXAMPLES):
+                errors.append(
+                    AuditIssue(
+                        code="sensitive_env_file",
+                        path=rel_file,
+                        message=f"Environment file '{rel_file}' must never be uploaded to a public static site",
+                    )
+                )
+            elif fname_lower in ALLOWED_ENV_EXAMPLES:
+                warnings.append(
+                    AuditIssue(
+                        code="env_example_present",
+                        path=rel_file,
+                        message="Sample environment file found; verify it contains no real credentials",
+                    )
+                )
+
+            if fname_lower in FORBIDDEN_SENSITIVE_FILENAMES or ext_lower in FORBIDDEN_SENSITIVE_EXTENSIONS:
+                errors.append(
+                    AuditIssue(
+                        code="sensitive_key_or_db_file",
+                        path=rel_file,
+                        message=f"Sensitive key, certificate, or database file '{rel_file}' must not be published",
+                    )
+                )
+
+            if fname_lower in JUNK_OR_LOCK_FILENAMES:
+                warnings.append(
+                    AuditIssue(
+                        code="junk_or_lockfile",
+                        path=rel_file,
+                        message=f"Exclude '{rel_file}' from production uploads if unneeded",
+                    )
+                )
+
+            if ext_lower in BINARY_ASSET_EXTENSIONS:
+                binary_count += 1
+
+            if "/" not in rel_file and ext_lower in (".css", ".js") and not HASHED_FILENAME_RE.search(fname):
+                unhashed_top_assets.append(rel_file)
+
+            if ext_lower in (".html", ".htm"):
+                html_files.append(rel_file)
+
+            if size <= MAX_SECRET_SCAN_BYTES:
+                _scan_text_secrets(file_p.read_bytes(), rel_file, errors)
+
+    if file_count > max_files:
+        errors.append(
+            AuditIssue(
+                code="file_count_limit_exceeded",
+                message=f"Site contains {file_count} files, exceeding member limit of {max_files} files",
+            )
+        )
+
+    if total_bytes > max_total_bytes:
+        errors.append(
+            AuditIssue(
+                code="total_size_limit_exceeded",
+                message=f"Total size ({total_bytes} bytes) exceeds member limit of {max_total_mb} MB",
+            )
+        )
+
+    if "index.html" not in exact_files:
+        case_hit = lower_map.get("index.html")
+        if case_hit:
+            errors.append(
+                AuditIssue(
+                    code="index_case_mismatch",
+                    path=case_hit,
+                    message=f"Root entrypoint must be exact lowercase 'index.html' (found {case_hit!r})",
+                )
+            )
+        else:
+            errors.append(
+                AuditIssue(
+                    code="missing_root_index",
+                    path="index.html",
+                    message="Site root must contain an 'index.html' file",
+                )
+            )
+
+    if not has_404_html:
+        warnings.append(
+            AuditIssue(
+                code="missing_404_page",
+                message="No root '404.html' found; missing pages will use the gateway default 404",
+            )
+        )
+
+    if unhashed_top_assets:
+        sample = ", ".join(unhashed_top_assets[:5])
+        extra = f" (+{len(unhashed_top_assets) - 5} more)" if len(unhashed_top_assets) > 5 else ""
+        warnings.append(
+            AuditIssue(
+                code="unhashed_cacheable_assets",
+                message=(
+                    f"Top-level unhashed assets ({sample}{extra}): Rapadura caches CSS/JS/images for 1 week "
+                    "while HTML uses no-cache; version or content-hash filenames when changing them"
+                ),
+            )
+        )
+
+    redirect_sources: set[str] = set()
+    has_spa_fallback = False
+    if redirects_rel is not None:
+        r_text = (site_dir / redirects_rel).read_text(encoding="utf-8", errors="replace")
+        parsed_redirects = parse_redirects_text(r_text, rel_path=redirects_rel)
+        errors.extend(parsed_redirects.errors)
+        warnings.extend(parsed_redirects.warnings)
+        redirect_sources = parsed_redirects.sources
+        has_spa_fallback = parsed_redirects.has_spa_fallback
+
+    for html_rel in html_files:
+        html_path = site_dir / html_rel
+        if html_path.stat().st_size > MAX_HTML_SCAN_BYTES:
+            continue
+        parser = _LinkExtractor()
+        parser.feed(html_path.read_text(encoding="utf-8", errors="replace"))
+        parser.close()
+        for item in parser.refs:
+            status, issue = _normalize_candidate_paths(
+                item.value,
+                html_rel,
+                redirect_sources,
+                has_spa_fallback,
+                item.tag,
+                exact_files,
+                lower_map,
+            )
+            if status == "error" and issue is not None:
+                issue.path = html_rel
+                issue.line = item.line
+                errors.append(issue)
+
+    inline_limit_bytes = inline_threshold_kb * 1024
+    if total_bytes > inline_limit_bytes or file_count > 50 or binary_count > 0:
+        reasons: list[str] = []
+        if total_bytes > inline_limit_bytes:
+            reasons.append(f"total size {total_bytes / 1024:.1f} KiB > {inline_threshold_kb} KiB")
+        if file_count > 50:
+            reasons.append(f"{file_count} files > 50")
+        if binary_count > 0:
+            reasons.append(f"{binary_count} binary asset(s)")
+        transport = {
+            "mode": "cli_or_stdio",
+            "reason": "; ".join(reasons),
+            "command": f"rapadura publish {site_dir} --site <slug> --json",
+        }
+        warnings.append(
+            AuditIssue(
+                code="prefer_cli_or_stdio_transport",
+                message=(
+                    f"Prefer CLI (`rapadura publish {site_dir} --site <slug>`) or local `rapadura mcp` stdio "
+                    f"with `path` over inline hosted `/mcp` `files` ({transport['reason']})"
+                ),
+            )
+        )
+    else:
+        transport = {
+            "mode": "hosted_inline_ok",
+            "reason": f"{file_count} text files totaling {total_bytes} bytes fit cleanly inline",
+        }
+
+    return {
+        "ok": len(errors) == 0,
+        "site_dir": str(site_dir),
+        "detected_framework": detected_framework,
+        "summary": {
+            "file_count": file_count,
+            "total_bytes": total_bytes,
+            "binary_count": binary_count,
+            "html_count": len(html_files),
+            "has_404_html": has_404_html,
+            "has_redirects": redirects_rel is not None,
+            "has_spa_fallback": has_spa_fallback,
+        },
+        "transport_recommendation": transport,
+        "errors": [e.to_dict() for e in errors],
+        "warnings": [w.to_dict() for w in warnings],
+    }
+
+
+def _format_human(report: dict[str, object]) -> str:
+    summary = report["summary"]
+    assert isinstance(summary, dict)
+    transport = report["transport_recommendation"]
+    assert isinstance(transport, dict)
+    lines = [
+        f"Rapadura static-site preflight: {'PASS' if report['ok'] else 'FAIL'}",
+        f"Site directory: {report['site_dir']}",
+    ]
+    if report.get("detected_framework"):
+        lines.append(f"Detected framework: {report['detected_framework']}")
+    lines.append(
+        f"Files: {summary.get('file_count', 0)} | Total bytes: {summary.get('total_bytes', 0)} | "
+        f"Binary assets: {summary.get('binary_count', 0)}"
+    )
+    lines.append(f"Transport recommendation: {transport.get('mode')} ({transport.get('reason')})")
+
+    errors = report["errors"]
+    warnings = report["warnings"]
+    assert isinstance(errors, list) and isinstance(warnings, list)
+    if errors:
+        lines.append(f"\nBlocking errors ({len(errors)}):")
+        for err in errors:
+            loc = f"{err['path']}:{err['line']} " if err.get("path") and err.get("line") else (f"{err['path']} " if err.get("path") else "")
+            lines.append(f"  - [{err['code']}] {loc}{err['message']}")
+    if warnings:
+        lines.append(f"\nWarnings ({len(warnings)}):")
+        for warn in warnings:
+            loc = f"{warn['path']} " if warn.get("path") else ""
+            lines.append(f"  - [{warn['code']}] {loc}{warn['message']}")
+    return "\n".join(lines)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("directory", nargs="?", default=".", help="Static output directory (or project root with --detect)")
+    parser.add_argument("--detect", action="store_true", help="Auto-detect static generator output folder inside directory")
+    parser.add_argument("--json", action="store_true", help="Emit JSON report")
+    parser.add_argument("--max-files", type=int, default=MAX_FILES_DEFAULT)
+    parser.add_argument("--max-file-mb", type=int, default=MAX_FILE_MB_DEFAULT)
+    parser.add_argument("--max-total-mb", type=int, default=MAX_TOTAL_MB_DEFAULT)
+    parser.add_argument("--inline-threshold-kb", type=int, default=INLINE_THRESHOLD_KB_DEFAULT)
+    args = parser.parse_args(argv)
+
+    raw_dir = Path(args.directory).resolve()
+    detected_framework: str | None = None
+    target_dir = raw_dir
+    if args.detect:
+        detected_framework, target_dir = detect_site_directory(raw_dir)
+
+    report = audit_site(
+        target_dir,
+        max_files=args.max_files,
+        max_file_mb=args.max_file_mb,
+        max_total_mb=args.max_total_mb,
+        inline_threshold_kb=args.inline_threshold_kb,
+        detected_framework=detected_framework,
+    )
+
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        print(_format_human(report))
+    return 0 if report["ok"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

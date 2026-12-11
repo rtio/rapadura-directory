@@ -8,7 +8,7 @@ license: MIT
 compatibility: Works with remote Streamable HTTP MCP clients (https://agents.rapadura.net/mcp), local stdio (`rapadura mcp`), and the `rapadura` CLI.
 metadata:
   author: Rapadura Network
-  version: "0.1.5"
+  version: "0.1.6"
   homepage: https://rapadura.net
 ---
 

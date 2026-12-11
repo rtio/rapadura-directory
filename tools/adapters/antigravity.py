@@ -11,7 +11,6 @@ from tools.catalog import Catalog, dump_json
 def generate(catalog: Catalog, root: Path) -> dict[Path, bytes]:
     brand = catalog.brand
     mcp_svc = catalog.service("mcp")
-    pages_svc = catalog.service("pages")
     mcp_url = catalog.service_url(mcp_svc)
 
     plugin_dir = root / "platforms" / "antigravity" / "rapadura"
@@ -62,13 +61,13 @@ def generate(catalog: Catalog, root: Path) -> dict[Path, bytes]:
         "- Verify operation completion via `get_operation` rather than assuming writes are immediately live.\n"
     ).encode("utf-8")
 
-    copy_skill_into(outputs, catalog, root, plugin_dir / "skills" / mcp_svc["skill"], mcp_svc["skill"])
-    copy_skill_into(outputs, catalog, root, plugin_dir / "skills" / pages_svc["skill"], pages_svc["skill"])
+    for skill_name in [mcp_svc["skill"], *mcp_svc.get("workflowSkills", [])]:
+        copy_skill_into(outputs, catalog, root, plugin_dir / "skills" / skill_name, skill_name)
 
     outputs[plugin_dir / "README.md"] = (
         "# Rapadura Plugin for Google Antigravity\n\n"
         f"Native Antigravity plugin bundling `mcp_config.json` (`{mcp_url}`), consolidated `rules/AGENTS.md`, "
-        "and both shared Agent Skills.\n\n"
+        "`rapadura-sites`, and the static-site deploy, redirects/domains, and rollback workflow skills.\n\n"
         "Validate locally:\n\n"
         "```bash\n"
         "agy plugin validate --strict platforms/antigravity/rapadura\n"

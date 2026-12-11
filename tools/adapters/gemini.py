@@ -74,7 +74,8 @@ def generate(catalog: Catalog, root: Path) -> dict[Path, bytes]:
         "`get_operation` (`queued` / `running` / `held` are not live).\n"
     ).encode("utf-8")
 
-    copy_skill_into(outputs, catalog, root, ext_dir / "skills" / mcp_svc["skill"], mcp_svc["skill"])
+    for skill_name in [mcp_svc["skill"], *mcp_svc.get("workflowSkills", [])]:
+        copy_skill_into(outputs, catalog, root, ext_dir / "skills" / skill_name, skill_name)
 
     outputs[ext_dir / "README.md"] = (
         "# Rapadura Extension for Gemini CLI\n\n"

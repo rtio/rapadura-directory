@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "rapadura",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "Publish static pages with Rapadura and find your published pages. Empty hostname reservations also consume site quota slots even though only published pages appear in list_pages.",
   "author": {
     "name": "__DEVELOPER_NAME__"

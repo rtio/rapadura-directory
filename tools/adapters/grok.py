@@ -67,13 +67,14 @@ def generate(catalog: Catalog, root: Path) -> dict[Path, bytes]:
     )
 
     outputs[plugin_dir / "assets" / "logo.svg"] = catalog.asset_bytes("svg", root)
-    copy_skill_into(outputs, catalog, root, plugin_dir / "skills" / mcp_svc["skill"], mcp_svc["skill"])
-    copy_skill_into(outputs, catalog, root, plugin_dir / "skills" / pages_svc["skill"], pages_svc["skill"])
+    for skill_name in [mcp_svc["skill"], *mcp_svc.get("workflowSkills", [])]:
+        copy_skill_into(outputs, catalog, root, plugin_dir / "skills" / skill_name, skill_name)
 
     outputs[plugin_dir / "README.md"] = (
         "# Rapadura for Grok\n\n"
         f"Connects Grok Build / Grok Bot to `{mcp_url}` over Streamable HTTP (with interactive OAuth 2.1 DCR "
-        "token caching or `RAPADURA_TOKEN` bearer headers in CI) and bundles `rapadura-sites` and `rapadura-pages` skills.\n\n"
+        "token caching or `RAPADURA_TOKEN` bearer headers in CI) and bundles `rapadura-sites` plus "
+        "the static-site deploy, redirects/domains, and rollback workflow skills.\n\n"
         f"Consumer Grok Connectors (`grok.com/connectors`) can add `{catalog.service_url(pages_svc)}` as a custom MCP connector.\n"
     ).encode("utf-8")
 

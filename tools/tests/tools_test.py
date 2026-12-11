@@ -107,7 +107,13 @@ class ToolsTests(unittest.TestCase):
             # 4. Orphan synced skill file
             (tmp_root / ".agents" / "skills" / "rapadura-pages" / "orphan.txt").write_text("bad", encoding="utf-8")
 
-            # 5. Secret pattern leak in docs/
+            # 5. Bundling `rapadura-pages` in a /mcp-only plugin without /mcp/pages
+            shutil.copytree(
+                tmp_root / "skills" / "rapadura-pages",
+                tmp_root / "platforms" / "copilot" / "rapadura" / "skills" / "rapadura-pages",
+            )
+
+            # 6. Secret pattern leak in docs/
             (tmp_root / "docs" / "leak-test.md").write_text("do not leak rpd_live_synthetic_example_token", encoding="utf-8")
 
             errors: list[str] = []
@@ -118,6 +124,7 @@ class ToolsTests(unittest.TestCase):
             self.assertIn("exceeds 100-char MCP Registry limit", joined)
             self.assertIn("missing required namespace", joined)
             self.assertIn("opencode.json missing mcp.servers", joined)
+            self.assertIn("bundles rapadura-pages skill without configuring", joined)
             self.assertIn("orphan synced skill files", joined)
             self.assertIn("secret pattern 'rpd_live_'", joined)
 

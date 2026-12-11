@@ -11,7 +11,6 @@ from tools.catalog import Catalog, dump_json
 def generate(catalog: Catalog, root: Path) -> dict[Path, bytes]:
     brand = catalog.brand
     mcp_svc = catalog.service("mcp")
-    pages_svc = catalog.service("pages")
     mcp_url = catalog.service_url(mcp_svc)
 
     plugin_dir = root / "platforms" / "codex" / "rapadura"
@@ -72,12 +71,13 @@ def generate(catalog: Catalog, root: Path) -> dict[Path, bytes]:
     )
 
     outputs[plugin_dir / "assets" / "icon.png"] = catalog.asset_bytes("512", root)
-    copy_skill_into(outputs, catalog, root, plugin_dir / "skills" / mcp_svc["skill"], mcp_svc["skill"])
-    copy_skill_into(outputs, catalog, root, plugin_dir / "skills" / pages_svc["skill"], pages_svc["skill"])
+    for skill_name in [mcp_svc["skill"], *mcp_svc.get("workflowSkills", [])]:
+        copy_skill_into(outputs, catalog, root, plugin_dir / "skills" / skill_name, skill_name)
 
     outputs[plugin_dir / "README.md"] = (
         "# Rapadura for OpenAI Codex\n\n"
-        f"Connects Codex to `{mcp_url}` via OAuth 2.1 (`mcp` scope) alongside `rapadura-sites` and `rapadura-pages` skills.\n\n"
+        f"Connects Codex to `{mcp_url}` via OAuth 2.1 (`mcp` scope) alongside `rapadura-sites` and "
+        "the static-site deploy, redirects/domains, and rollback workflow skills.\n\n"
         "## Install via Codex marketplace\n\n"
         "```bash\n"
         "codex plugin marketplace add rtio/rapadura-directory\n"

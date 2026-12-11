@@ -1,0 +1,52 @@
+---
+name: rapadura-debug-and-rollback
+description: >-
+  Diagnose broken Rapadura deploys, compare the live URL against retained immutable version URLs
+  (--vN), inspect site logs and failed operations, and execute safe rollbacks via /mcp. Use when
+  a deployed site serves stale or broken assets, returns 404/500, or needs a verified rollback.
+license: MIT
+compatibility: Requires Python 3 (stdlib only) locally and the Rapadura MCP server (/mcp) or rapadura CLI.
+metadata:
+  author: Rapadura Network
+  version: "0.1.6"
+  homepage: https://rapadura.net
+---
+
+# Debug Live Deploys and Execute Safe Rollbacks on Rapadura
+
+Use this workflow when a live Rapadura hotsite (`https://<slug>.rapadura.space`) behaves unexpectedly, returns missing assets, or needs comparison and rollback to an earlier immutable version (`https://<slug>--v<n>.rapadura.space`).
+
+## Workflow
+
+1. **Verify the live site and linked assets:**
+   Probe `/` and critical routes locally to detect HTTP errors or CSS/JS/image assets mistakenly returning HTML (e.g., an SPA fallback serving `index.html` for a missing script):
+
+   ```sh
+   python3 scripts/verify_live_site.py --url https://<slug>.rapadura.space --routes / /about --json
+   ```
+
+   Reference: [scripts/verify_live_site.py](scripts/verify_live_site.py).
+
+2. **Inspect server state, traffic logs, and version history via `/mcp`:**
+   - Call `show_site` to read the active live version, state, and domain attachments.
+   - Call `list_operations` and `get_operation` to check if a recent publish failed, was `held`, or needs owner attention (in which case the earlier version may still be live or an asset was omitted from a publish).
+   - Call `site_logs` to inspect recent HTTP statuses and failing asset/route paths hitting production.
+   - Call `list_versions` (up to `20` versions retained) to find candidate earlier versions (`--v<n>`).
+
+3. **Compare live against a retained immutable version before rolling back:**
+   Every retained version stays directly reachable at `https://<slug>--v<n>.rapadura.space`. Compare the live URL and the candidate version side-by-side:
+
+   ```sh
+   python3 scripts/verify_live_site.py \
+     --url https://<slug>.rapadura.space \
+     --compare https://<slug>--v3.rapadura.space \
+     --routes / /about \
+     --json
+   ```
+
+   Check the verdict (`candidate_healthier`, `live_healthier`, `both_healthy`, `both_degraded`), route status/hash diffs, and assets that pass on the candidate while failing on live. Note that top-level unhashed `.css`/`.js`/images are cached for 1 week by clients whereas HTML answers `Cache-Control: no-cache`.
+
+4. **Preview, confirm, roll back, and re-verify live:**
+   - Call `plan_change` for the candidate target version so the exact rollback plan is explicit.
+   - Ask for **explicit user confirmation** naming the target site, current live version, and rollback version. Never roll back silently.
+   - Call `rollback_site` with a fresh `request_key`, poll `get_operation` to completion (`succeeded` without `held`), and re-run `verify_live_site.py --url https://<slug>.rapadura.space --json` to prove the live site is healthy again.

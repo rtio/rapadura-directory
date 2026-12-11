@@ -1,7 +1,7 @@
 {
   "name": "rapadura",
   "displayName": "Rapadura",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "Publish, inspect, roll back, and manage static hotsites, custom domains, and versions on Rapadura.",
   "logo": "assets/icon.svg",
   "suggestedPrompts": [

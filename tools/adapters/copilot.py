@@ -18,6 +18,11 @@ def generate(catalog: Catalog, root: Path) -> dict[Path, bytes]:
     mcp_url = catalog.service_url(mcp_svc)
     pages_url = catalog.service_url(pages_svc)
     repo_slug = brand["repositoryURL"].removeprefix("https://github.com/").strip("/")
+    workflow_skills = list(mcp_svc.get("workflowSkills", []))
+    copilot_description = (
+        "Pre-publish static site audits, _redirects/SPA & custom domain verification, "
+        "and version-diff rollback workflows for Rapadura Network (/mcp)."
+    )
 
     plugin_dir = root / "platforms" / "copilot" / "rapadura"
     outputs: dict[Path, bytes] = {}
@@ -36,7 +41,7 @@ def generate(catalog: Catalog, root: Path) -> dict[Path, bytes]:
             "plugins": [
                 {
                     "name": brand["name"],
-                    "description": mcp_svc["description"],
+                    "description": copilot_description,
                     "version": brand["version"],
                     "author": {
                         "name": brand["developerName"],
@@ -58,7 +63,7 @@ def generate(catalog: Catalog, root: Path) -> dict[Path, bytes]:
             "$schema": AGENT_PLUGIN_SCHEMA,
             "name": brand["name"],
             "version": brand["version"],
-            "description": mcp_svc["description"],
+            "description": copilot_description,
             "author": {
                 "name": brand["developerName"],
                 "email": brand["contactEmail"],
@@ -67,7 +72,7 @@ def generate(catalog: Catalog, root: Path) -> dict[Path, bytes]:
             "homepage": brand["websiteURL"],
             "repository": brand["repositoryURL"],
             "license": brand["license"],
-            "keywords": [*brand["keywords"], "copilot", "vscode"],
+            "keywords": [*brand["keywords"], "copilot", "vscode", "static-sites", "redirects", "preflight"],
         }
     )
 
@@ -84,13 +89,16 @@ def generate(catalog: Catalog, root: Path) -> dict[Path, bytes]:
         }
     )
 
-    copy_skill_into(outputs, catalog, root, plugin_dir / "skills" / mcp_svc["skill"], mcp_svc["skill"])
-    copy_skill_into(outputs, catalog, root, plugin_dir / "skills" / pages_svc["skill"], pages_svc["skill"])
+    for skill_name in workflow_skills:
+        copy_skill_into(outputs, catalog, root, plugin_dir / "skills" / skill_name, skill_name)
 
     outputs[plugin_dir / "README.md"] = (
         "# Rapadura for GitHub Copilot CLI & VS Code\n\n"
         f"Portable Agent Plugins 1.0 bundle connecting Copilot CLI to `{mcp_url}` (`mcp` OAuth scope) "
-        "alongside both shared Rapadura Agent Skills.\n\n"
+        "paired with three local-workspace workflow skills and zero-dependency Python 3 preflight/verification scripts:\n\n"
+        "- `rapadura-deploy-site` (`scripts/preflight_static_site.py`) — generator detection, broken-link & case-mismatch checks, secret blocking, and upload transport guidance.\n"
+        "- `rapadura-redirects-and-domains` (`scripts/check_redirects_and_dns.py`) — `_redirects`/SPA validation, live `301`/`302` probing, and custom-domain DNS/TLS checks.\n"
+        "- `rapadura-debug-and-rollback` (`scripts/verify_live_site.py`) — live route/asset checks and immutable `--v<n>` comparison before rolling back.\n\n"
         "```bash\n"
         "copilot plugin marketplace add rtio/rapadura-directory\n"
         "copilot plugin install rapadura@rapadura\n"

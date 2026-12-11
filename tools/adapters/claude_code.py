@@ -49,13 +49,14 @@ def generate(catalog: Catalog, root: Path) -> dict[Path, bytes]:
             }
         }
     )
-    copy_skill_into(outputs, catalog, root, plugin_root / "skills" / mcp_svc["skill"], mcp_svc["skill"])
+    for skill_name in [mcp_svc["skill"], *mcp_svc.get("workflowSkills", [])]:
+        copy_skill_into(outputs, catalog, root, plugin_root / "skills" / skill_name, skill_name)
 
     outputs[plugin_root / "README.md"] = (
         "# Rapadura Sites for Claude Code\n\n"
         f"Connects Claude Code to `{catalog.service_url(mcp_svc)}` (`mcp` OAuth scope) for full "
-        "static hotsite management: site creation, inline file publishing, version history, rollbacks, "
-        "custom domain requests, dry-run plans, and operation tracking.\n\n"
+        "static hotsite management: preflight site audits, site creation, inline/CLI publishing, `_redirects`/SPA & "
+        "custom domain verification, version history, rollbacks, dry-run plans, and operation tracking.\n\n"
         "For interactive web/desktop cards (`ui://rapadura/*`) scoped strictly to `pages`, install the sibling "
         "`rapadura@rapadura` plugin.\n\n"
         "## Install\n\n"

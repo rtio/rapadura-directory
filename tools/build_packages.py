@@ -42,6 +42,8 @@ def _iter_source_files(
         if path.is_symlink():
             raise ValueError(f"symlinks are forbidden in release packages: {path}")
         if path.is_file():
+            if "__pycache__" in path.parts or path.suffix in {".pyc", ".pyo"} or path.name == ".DS_Store":
+                continue
             files.append((path.relative_to(source_dir).as_posix(), path.read_bytes()))
     return files
 
