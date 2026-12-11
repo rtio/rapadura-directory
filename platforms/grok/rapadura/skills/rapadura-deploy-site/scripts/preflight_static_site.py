@@ -913,10 +913,20 @@ def _validate_ace_label(label: str) -> str:
         return "invalid"
     if not payload.isascii():
         # Code points with category "Cn" (unassigned in older local Python Unicode tables,
-        # e.g. U+1CCD6 in Python 3.9) may map to ASCII in newer browsers; only reject when
-        # an assigned local non-ASCII character remains in the ACE payload.
-        if any(ord(ch) >= 0x80 and unicodedata.category(ch) != "Cn" for ch in payload):
-            return "invalid"
+        # e.g. U+1CCD6 in Python 3.9) may map to ASCII in newer browsers; reject when an
+        # assigned local non-ASCII character remains or when the trailing ASCII suffix
+        # after the last delimiter/unassigned character contains non-base36 syntax errors.
+        last_boundary = -1
+        for pos, ch in enumerate(payload):
+            if ord(ch) >= 0x80:
+                if unicodedata.category(ch) != "Cn":
+                    return "invalid"
+                last_boundary = pos
+            elif ch == "-":
+                last_boundary = pos
+        for ch in payload[last_boundary + 1 :]:
+            if not (("a" <= ch <= "z") or ("0" <= ch <= "9")):
+                return "invalid"
         return "unvalidated"
     basic, _, ext = payload.rpartition("-")
     if not ext:
