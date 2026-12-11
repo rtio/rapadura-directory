@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import http.client
 from html.parser import HTMLParser
 import json
 import sys
@@ -36,33 +37,87 @@ NON_HTML_EXTENSION_KINDS: dict[str, str] = {
     ".pdf": "pdf",
 }
 
+NON_HTML_ASSET_KINDS = {"script", "stylesheet", "image", "icon", "manifest", "media"}
+
+
+def _parse_srcset(srcset_value: str) -> list[str]:
+    urls: list[str] = []
+    parts = srcset_value.split(",")
+    skip_next = False
+    for raw_part in parts:
+        if skip_next:
+            skip_next = False
+            continue
+        candidate = raw_part.strip()
+        if not candidate:
+            continue
+        if candidate.lower().startswith("data:"):
+            # Base64 data URIs contain an internal comma before payload bytes.
+            skip_next = True
+            continue
+        url_token = candidate.split(None, 1)[0]
+        if url_token:
+            urls.append(url_token)
+    return urls
+
 
 class _HtmlInspector(HTMLParser):
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self._in_title = False
+        self.base_href: str | None = None
         self.title_parts: list[str] = []
-        self.assets: list[str] = []
+        self.assets: list[tuple[str, str]] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         t = tag.lower()
         attr_map = {k.lower(): (v or "") for k, v in attrs if k}
         if t == "title":
             self._in_title = True
+        elif t == "base":
+            href = attr_map.get("href", "").strip()
+            if href and self.base_href is None:
+                self.base_href = href
         elif t == "link":
             rel = attr_map.get("rel", "").lower().split()
             href = attr_map.get("href", "").strip()
-            if href and any(r in rel for r in ("stylesheet", "icon", "shortcut", "apple-touch-icon", "manifest")):
-                self.assets.append(href)
-        elif t in ("script", "img", "source", "audio"):
+            if not href:
+                return
+            if "stylesheet" in rel:
+                self.assets.append((href, "stylesheet"))
+            elif "manifest" in rel:
+                self.assets.append((href, "manifest"))
+            elif any(r in rel for r in ("icon", "shortcut", "apple-touch-icon")):
+                self.assets.append((href, "icon"))
+        elif t == "script":
             src = attr_map.get("src", "").strip()
             if src:
-                self.assets.append(src)
+                self.assets.append((src, "script"))
+        elif t == "img":
+            src = attr_map.get("src", "").strip()
+            if src:
+                self.assets.append((src, "image"))
+            srcset = attr_map.get("srcset", "").strip()
+            for candidate in _parse_srcset(srcset) if srcset else []:
+                self.assets.append((candidate, "image"))
+        elif t == "source":
+            src = attr_map.get("src", "").strip()
+            if src:
+                self.assets.append((src, "media"))
+            srcset = attr_map.get("srcset", "").strip()
+            for candidate in _parse_srcset(srcset) if srcset else []:
+                self.assets.append((candidate, "image"))
+        elif t == "audio":
+            src = attr_map.get("src", "").strip()
+            if src:
+                self.assets.append((src, "media"))
         elif t == "video":
-            for key in ("src", "poster"):
-                val = attr_map.get(key, "").strip()
-                if val:
-                    self.assets.append(val)
+            src = attr_map.get("src", "").strip()
+            if src:
+                self.assets.append((src, "media"))
+            poster = attr_map.get("poster", "").strip()
+            if poster:
+                self.assets.append((poster, "image"))
 
     def handle_endtag(self, tag: str) -> None:
         if tag.lower() == "title":
@@ -105,19 +160,19 @@ def _probe_asset(url: str, timeout: float) -> tuple[int, str, str]:
         status, _, headers, _ = _fetch(url, method="HEAD", timeout=timeout)
         if status in (405, 501):
             status, _, headers, _ = _fetch(url, method="GET", timeout=timeout)
-    except urllib.error.URLError as exc:
+    except (urllib.error.URLError, http.client.HTTPException, OSError) as exc:
         raise RuntimeError(str(exc)) from exc
     return status, headers.get("content-type", ""), headers.get("cache-control", "")
 
 
-def _asset_mime_ok(asset_url: str, content_type: str) -> bool:
-    path_lower = urlsplit(asset_url).path.lower()
+def _asset_mime_ok(asset_url: str, content_type: str, kind: str = "") -> bool:
     mime = content_type.split(";", 1)[0].strip().lower()
-    for ext in NON_HTML_EXTENSION_KINDS:
-        if path_lower.endswith(ext):
-            if mime == "text/html":
-                return False
-            return True
+    if mime == "text/html":
+        if kind in NON_HTML_ASSET_KINDS:
+            return False
+        path_lower = urlsplit(asset_url).path.lower()
+        if any(path_lower.endswith(ext) for ext in NON_HTML_EXTENSION_KINDS):
+            return False
     return True
 
 
@@ -127,6 +182,7 @@ def inspect_site_url(
     *,
     max_assets: int = DEFAULT_MAX_ASSETS,
     timeout: float = DEFAULT_TIMEOUT_SECONDS,
+    enforce_same_origin: bool = False,
 ) -> dict[str, object]:
     normalized = _normalize_base_url(base_url)
     origin_parts = urlsplit(normalized)
@@ -139,7 +195,7 @@ def inspect_site_url(
             ordered_routes.append(route)
 
     route_results: list[dict[str, object]] = []
-    discovered_assets: list[str] = []
+    discovered_assets: list[tuple[str, str]] = []
     seen_assets: set[str] = set()
     errors: list[dict[str, object]] = []
     fatal_transport_error: str | None = None
@@ -148,11 +204,38 @@ def inspect_site_url(
         target_url = normalized + route
         try:
             status, final_url, headers, body = _fetch(target_url, method="GET", timeout=timeout)
-        except (urllib.error.URLError, OSError) as exc:
+        except (urllib.error.URLError, http.client.HTTPException, OSError) as exc:
+            err_code = "incomplete_response" if isinstance(exc, http.client.HTTPException) else "network_error"
             fatal_transport_error = f"{target_url}: {exc}"
-            errors.append({"code": "network_error", "url": target_url, "message": fatal_transport_error})
+            errors.append({"code": err_code, "url": target_url, "message": fatal_transport_error})
             route_results.append(
                 {"route": route, "url": target_url, "status": None, "ok": False, "error": str(exc)}
+            )
+            continue
+
+        final_parts = urlsplit(final_url)
+        final_origin = f"{final_parts.scheme}://{final_parts.netloc}"
+        if enforce_same_origin and final_origin != origin:
+            msg = f"{target_url} redirected cross-origin to {final_origin}; cannot verify redirected content as {origin}"
+            errors.append(
+                {
+                    "code": "cross_origin_redirect",
+                    "route": route,
+                    "url": target_url,
+                    "final_url": final_url,
+                    "status": status,
+                    "message": msg,
+                }
+            )
+            route_results.append(
+                {
+                    "route": route,
+                    "url": target_url,
+                    "final_url": final_url,
+                    "status": status,
+                    "ok": False,
+                    "error": msg,
+                }
             )
             continue
 
@@ -165,18 +248,42 @@ def inspect_site_url(
             parser.feed(body.decode("utf-8", errors="replace"))
             parser.close()
             title = parser.title
-            for raw_asset in parser.assets:
+            doc_base = final_url
+            if parser.base_href:
+                try:
+                    doc_base = urljoin(final_url, parser.base_href)
+                except ValueError as exc:
+                    errors.append(
+                        {
+                            "code": "malformed_asset_url",
+                            "asset": parser.base_href,
+                            "url": target_url,
+                            "message": f"Malformed <base href> {parser.base_href!r}: {exc}",
+                        }
+                    )
+            for raw_asset, asset_kind in parser.assets:
                 if raw_asset.startswith(("data:", "blob:", "mailto:", "tel:", "javascript:")):
                     continue
-                abs_asset = urljoin(final_url, raw_asset)
-                a_parts = urlsplit(abs_asset)
-                if f"{a_parts.scheme}://{a_parts.netloc}" != origin:
+                try:
+                    abs_asset = urljoin(doc_base, raw_asset)
+                    a_parts = urlsplit(abs_asset)
+                except ValueError as exc:
+                    errors.append(
+                        {
+                            "code": "malformed_asset_url",
+                            "asset": raw_asset,
+                            "url": target_url,
+                            "message": f"Malformed asset URL {raw_asset!r}: {exc}",
+                        }
+                    )
+                    continue
+                if f"{a_parts.scheme}://{a_parts.netloc}" != final_origin:
                     continue
                 if abs_asset not in seen_assets:
                     seen_assets.add(abs_asset)
-                    discovered_assets.append(abs_asset)
+                    discovered_assets.append((abs_asset, asset_kind))
 
-        ok = 200 <= status < 400
+        ok = 200 <= status < 300
         if not ok:
             errors.append(
                 {
@@ -203,11 +310,12 @@ def inspect_site_url(
         )
 
     asset_results: list[dict[str, object]] = []
-    for asset_url in discovered_assets[:max_assets]:
-        rel_asset = urlsplit(asset_url).path or "/"
+    for asset_url, asset_kind in discovered_assets[:max_assets]:
+        a_parts = urlsplit(asset_url)
+        rel_asset = (a_parts.path or "/") + (f"?{a_parts.query}" if a_parts.query else "")
         try:
             a_status, a_ctype, a_cache = _probe_asset(asset_url, timeout)
-            mime_valid = _asset_mime_ok(asset_url, a_ctype)
+            mime_valid = _asset_mime_ok(asset_url, a_ctype, kind=asset_kind)
             a_ok = a_status == 200 and mime_valid
             if not a_ok:
                 reason = f"HTTP {a_status}" if a_status != 200 else f"unexpected MIME {a_ctype!r} (looks like HTML fallback)"
@@ -215,15 +323,17 @@ def inspect_site_url(
                     {
                         "code": "asset_check_failed",
                         "asset": rel_asset,
+                        "kind": asset_kind,
                         "url": asset_url,
                         "status": a_status,
                         "content_type": a_ctype,
-                        "message": f"Asset {rel_asset} failed: {reason}",
+                        "message": f"Asset {rel_asset} ({asset_kind}) failed: {reason}",
                     }
                 )
             asset_results.append(
                 {
                     "path": rel_asset,
+                    "kind": asset_kind,
                     "url": asset_url,
                     "status": a_status,
                     "content_type": a_ctype,
@@ -233,12 +343,27 @@ def inspect_site_url(
             )
         except Exception as exc:
             errors.append({"code": "asset_network_error", "asset": rel_asset, "url": asset_url, "message": str(exc)})
-            asset_results.append({"path": rel_asset, "url": asset_url, "status": None, "ok": False, "error": str(exc)})
+            asset_results.append({"path": rel_asset, "kind": asset_kind, "url": asset_url, "status": None, "ok": False, "error": str(exc)})
+
+    assets_skipped = max(0, len(discovered_assets) - len(asset_results))
+    coverage_complete = assets_skipped == 0
+    if errors:
+        status_label = "fail"
+        overall_ok = False
+    elif not coverage_complete:
+        status_label = "incomplete"
+        overall_ok = False
+    else:
+        status_label = "pass"
+        overall_ok = True
 
     return {
         "url": normalized,
         "reachable": fatal_transport_error is None,
-        "ok": len(errors) == 0,
+        "status": status_label,
+        "ok": overall_ok,
+        "coverage_complete": coverage_complete,
+        "assets_skipped": assets_skipped,
         "routes": route_results,
         "assets_checked": len(asset_results),
         "assets_total_discovered": len(discovered_assets),
@@ -288,17 +413,31 @@ def compare_sites(live: dict[str, object], candidate: dict[str, object]) -> dict
 
     live_err_count = len(live["errors"])  # type: ignore[arg-type]
     cand_err_count = len(candidate["errors"])  # type: ignore[arg-type]
-    if live_err_count == 0 and cand_err_count == 0:
-        verdict = "both_healthy"
-    elif cand_err_count < live_err_count:
-        verdict = "candidate_healthier"
-    elif live_err_count < cand_err_count:
-        verdict = "live_healthier"
+    live_cov = bool(live.get("coverage_complete", True))
+    cand_cov = bool(candidate.get("coverage_complete", True))
+    coverage_complete = live_cov and cand_cov
+
+    if cand_err_count > 0 and live_err_count > 0:
+        if cand_cov and cand_err_count < live_err_count:
+            verdict = "candidate_healthier"
+        elif live_cov and live_err_count < cand_err_count:
+            verdict = "live_healthier"
+        else:
+            verdict = "both_degraded"
+    elif live_err_count == 0 and cand_err_count == 0:
+        verdict = "both_healthy" if coverage_complete else "incomplete_coverage"
+    elif cand_err_count == 0 and live_err_count > 0:
+        verdict = "candidate_healthier" if cand_cov else "incomplete_coverage"
+    elif live_err_count == 0 and cand_err_count > 0:
+        verdict = "live_healthier" if live_cov else "incomplete_coverage"
     else:
         verdict = "both_degraded"
 
     return {
         "verdict": verdict,
+        "coverage_complete": coverage_complete,
+        "live_coverage_complete": live_cov,
+        "candidate_coverage_complete": cand_cov,
         "live_error_count": live_err_count,
         "candidate_error_count": cand_err_count,
         "route_diffs": route_diffs,
@@ -317,10 +456,23 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", action="store_true", help="Emit JSON report")
     args = parser.parse_args(argv)
 
+    is_compare = bool(args.compare)
     try:
-        live_report = inspect_site_url(args.url, args.routes, max_assets=args.max_assets, timeout=args.timeout)
+        live_report = inspect_site_url(
+            args.url,
+            args.routes,
+            max_assets=args.max_assets,
+            timeout=args.timeout,
+            enforce_same_origin=is_compare,
+        )
         compare_report = (
-            inspect_site_url(args.compare, args.routes, max_assets=args.max_assets, timeout=args.timeout)
+            inspect_site_url(
+                args.compare,
+                args.routes,
+                max_assets=args.max_assets,
+                timeout=args.timeout,
+                enforce_same_origin=True,
+            )
             if args.compare
             else None
         )
@@ -357,9 +509,15 @@ def main(argv: list[str] | None = None) -> int:
     if args.json:
         print(json.dumps({"mode": "single", **live_report}, indent=2))
     else:
+        status_banner = str(live_report["status"]).upper()
+        skipped_note = (
+            f"; {live_report['assets_skipped']} asset(s) skipped by --max-assets"
+            if live_report["assets_skipped"]
+            else ""
+        )
         print(
             f"Rapadura live verification ({live_report['url']}): "
-            f"{'PASS' if live_report['ok'] else 'FAIL'} ({live_report['assets_checked']} assets checked)"
+            f"{status_banner} ({live_report['assets_checked']}/{live_report['assets_total_discovered']} assets checked{skipped_note})"
         )
         for err in live_report["errors"]:  # type: ignore[attr-defined]
             print(f"  - [{err['code']}] {err['message']}")

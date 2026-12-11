@@ -19,10 +19,13 @@ Use this workflow when a live Rapadura hotsite (`https://<slug>.rapadura.space`)
 ## Workflow
 
 1. **Verify the live site and linked assets:**
-   Probe `/` and critical routes locally to detect HTTP errors or CSS/JS/image assets mistakenly returning HTML (e.g., an SPA fallback serving `index.html` for a missing script):
+   Resolve `<skill-dir>` to this installed skill's directory, replace `'https://my-site.rapadura.space'` with the live site URL, and probe `/` plus critical routes locally to detect HTTP errors or assets mistakenly returning HTML (e.g., an SPA fallback serving `index.html` for a missing script):
 
    ```sh
-   python3 scripts/verify_live_site.py --url https://<slug>.rapadura.space --routes / /about --json
+   python3 '<skill-dir>/scripts/verify_live_site.py' \
+     --url 'https://my-site.rapadura.space' \
+     --routes / /about \
+     --json
    ```
 
    Reference: [scripts/verify_live_site.py](scripts/verify_live_site.py).
@@ -34,19 +37,26 @@ Use this workflow when a live Rapadura hotsite (`https://<slug>.rapadura.space`)
    - Call `list_versions` (up to `20` versions retained) to find candidate earlier versions (`--v<n>`).
 
 3. **Compare live against a retained immutable version before rolling back:**
-   Every retained version stays directly reachable at `https://<slug>--v<n>.rapadura.space`. Compare the live URL and the candidate version side-by-side:
+   Every retained version stays directly reachable at `https://<slug>--v<n>.rapadura.space`. Compare the live URL and the candidate version side-by-side (replacing URLs and `--v3` with the target version):
 
    ```sh
-   python3 scripts/verify_live_site.py \
-     --url https://<slug>.rapadura.space \
-     --compare https://<slug>--v3.rapadura.space \
+   python3 '<skill-dir>/scripts/verify_live_site.py' \
+     --url 'https://my-site.rapadura.space' \
+     --compare 'https://my-site--v3.rapadura.space' \
      --routes / /about \
      --json
    ```
 
-   Check the verdict (`candidate_healthier`, `live_healthier`, `both_healthy`, `both_degraded`), route status/hash diffs, and assets that pass on the candidate while failing on live. Note that top-level unhashed `.css`/`.js`/images are cached for 1 week by clients whereas HTML answers `Cache-Control: no-cache`.
+   Check the verdict (`candidate_healthier`, `live_healthier`, `both_healthy`, `both_degraded`, `incomplete_coverage`), route status/hash diffs, and assets that pass on the candidate while failing on live. Note that top-level unhashed `.css`/`.js`/images are cached for 1 week by clients whereas HTML answers `Cache-Control: no-cache`.
 
 4. **Preview, confirm, roll back, and re-verify live:**
    - Call `plan_change` for the candidate target version so the exact rollback plan is explicit.
    - Ask for **explicit user confirmation** naming the target site, current live version, and rollback version. Never roll back silently.
-   - Call `rollback_site` with a fresh `request_key`, poll `get_operation` to completion (`succeeded` without `held`), and re-run `verify_live_site.py --url https://<slug>.rapadura.space --json` to prove the live site is healthy again.
+   - Call `rollback_site` with a fresh `request_key`, poll `get_operation` to completion (`succeeded` without `held`), and re-run `verify_live_site.py` against all critical routes to prove the live site is healthy again:
+
+   ```sh
+   python3 '<skill-dir>/scripts/verify_live_site.py' \
+     --url 'https://my-site.rapadura.space' \
+     --routes / /about \
+     --json
+   ```

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import codecs
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 import json
@@ -18,8 +19,29 @@ MAX_FILES_DEFAULT = 20000
 MAX_FILE_MB_DEFAULT = 100
 MAX_TOTAL_MB_DEFAULT = 100
 INLINE_THRESHOLD_KB_DEFAULT = 512
-MAX_SECRET_SCAN_BYTES = 2 * 1024 * 1024
+SECRET_SCAN_CHUNK_BYTES = 256 * 1024
+SECRET_SCAN_OVERLAP_CHARS = 256
 MAX_HTML_SCAN_BYTES = 5 * 1024 * 1024
+
+TEXT_SECRET_SCAN_EXTENSIONS = {
+    ".html",
+    ".htm",
+    ".js",
+    ".mjs",
+    ".cjs",
+    ".css",
+    ".json",
+    ".txt",
+    ".xml",
+    ".svg",
+    ".md",
+    ".yaml",
+    ".yml",
+    ".webmanifest",
+    ".map",
+    ".toml",
+    ".csv",
+}
 
 FORBIDDEN_SERVER_EXTENSIONS = {
     ".php",
@@ -328,6 +350,29 @@ def parse_redirects_text(text: str, rel_path: str = "_redirects") -> RedirectPar
             )
             continue
 
+        try:
+            parsed_target = urlsplit(target)
+        except ValueError as exc:
+            result.errors.append(
+                AuditIssue(
+                    code="invalid_redirect_target",
+                    path=rel_path,
+                    line=lineno,
+                    message=f"Malformed redirect target {target!r}: {exc}",
+                )
+            )
+            continue
+        if target.startswith(("http://", "https://")) and not parsed_target.netloc:
+            result.errors.append(
+                AuditIssue(
+                    code="invalid_redirect_target",
+                    path=rel_path,
+                    line=lineno,
+                    message=f"External redirect target missing host: {target!r}",
+                )
+            )
+            continue
+
         if source in seen_sources:
             result.errors.append(
                 AuditIssue(
@@ -356,24 +401,34 @@ def parse_redirects_text(text: str, rel_path: str = "_redirects") -> RedirectPar
         if target.startswith("/"):
             local_edges[source] = (target, lineno)
 
-    # Detect multi-hop cycles among local redirects.
+    # Detect multi-hop cycles among local redirects in O(N) edge visits.
+    checked: set[str] = set()
     for start_node in sorted(local_edges):
-        visited: set[str] = {start_node}
+        if start_node in checked:
+            continue
+        in_walk: set[str] = set()
         curr = start_node
         while curr in local_edges:
+            if curr in checked:
+                break
+            if curr in in_walk:
+                break
+            in_walk.add(curr)
             nxt, line_no = local_edges[curr]
-            if nxt in visited:
+            if nxt in in_walk:
                 result.errors.append(
                     AuditIssue(
                         code="redirect_cycle",
                         path=rel_path,
                         line=line_no,
-                        message=f"Redirect cycle detected involving {start_node!r} -> {nxt!r}",
+                        message=f"Redirect cycle detected involving {curr!r} -> {nxt!r}",
                     )
                 )
                 break
-            visited.add(nxt)
+            if nxt in checked:
+                break
             curr = nxt
+        checked.update(in_walk)
 
     return result
 
@@ -390,16 +445,28 @@ def detect_site_directory(base_dir: Path) -> tuple[str | None, Path]:
     return None, base_dir
 
 
-def _scan_text_secrets(raw: bytes, rel_path: str, errors: list[AuditIssue]) -> None:
-    if len(raw) > MAX_SECRET_SCAN_BYTES or b"\x00" in raw:
-        return
-    try:
-        text = raw.decode("utf-8")
-    except UnicodeDecodeError:
-        return
-    for lineno, line in enumerate(text.splitlines(), start=1):
+def _scan_file_secrets(
+    file_p: Path,
+    rel_path: str,
+    ext_lower: str,
+    errors: list[AuditIssue],
+    warnings: list[AuditIssue],
+) -> None:
+    """Stream text files in bounded chunks so large bundles cannot bypass secret scanning."""
+    is_known_text = ext_lower in TEXT_SECRET_SCAN_EXTENSIONS or Path(rel_path).name == "_redirects"
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="strict")
+    line_no = 1
+    line_base_char = 0
+    tail = ""
+    reported_findings: set[tuple[str, int, int]] = set()
+
+    def _scan_segment(segment: str, lineno: int, seg_base_char: int) -> None:
         for secret_kind, regex in SECRET_REGEXES:
-            if regex.search(line):
+            for match in regex.finditer(segment):
+                key = (secret_kind, lineno, seg_base_char + match.start())
+                if key in reported_findings:
+                    continue
+                reported_findings.add(key)
                 errors.append(
                     AuditIssue(
                         code="secret_detected",
@@ -408,6 +475,65 @@ def _scan_text_secrets(raw: bytes, rel_path: str, errors: list[AuditIssue]) -> N
                         message=f"Potential secret ({secret_kind}) must never be published in static assets",
                     )
                 )
+
+    try:
+        with file_p.open("rb") as fh:
+            while True:
+                chunk = fh.read(SECRET_SCAN_CHUNK_BYTES)
+                eof = len(chunk) == 0
+                if b"\x00" in chunk:
+                    if is_known_text:
+                        warnings.append(
+                            AuditIssue(
+                                code="secret_scan_skipped",
+                                path=rel_path,
+                                message="Contains NUL bytes; skipped text secret scan",
+                            )
+                        )
+                    return
+                try:
+                    decoded = decoder.decode(chunk, final=eof)
+                except UnicodeDecodeError:
+                    if is_known_text:
+                        warnings.append(
+                            AuditIssue(
+                                code="secret_scan_skipped",
+                                path=rel_path,
+                                message="Non-UTF-8 content in text asset; skipped secret scan",
+                            )
+                        )
+                    return
+
+                combined = tail + decoded
+                while "\n" in combined:
+                    line_text, combined = combined.split("\n", 1)
+                    if line_text.endswith("\r"):
+                        line_text = line_text[:-1]
+                    _scan_segment(line_text, line_no, line_base_char)
+                    line_no += 1
+                    line_base_char = 0
+
+                if len(combined) > SECRET_SCAN_CHUNK_BYTES:
+                    keep = min(SECRET_SCAN_OVERLAP_CHARS, len(combined))
+                    scan_prefix_end = len(combined) - keep
+                    # Scan up through the overlap boundary and keep only `keep` chars for the next chunk.
+                    _scan_segment(combined, line_no, line_base_char)
+                    combined = combined[scan_prefix_end:]
+                    line_base_char += scan_prefix_end
+
+                tail = combined
+                if eof:
+                    if tail:
+                        _scan_segment(tail, line_no, line_base_char)
+                    break
+    except OSError as exc:
+        warnings.append(
+            AuditIssue(
+                code="secret_scan_skipped",
+                path=rel_path,
+                message=f"Could not read file for secret scanning ({exc}); verify separately before upload",
+            )
+        )
 
 
 def _normalize_candidate_paths(
@@ -684,8 +810,7 @@ def audit_site(
             if ext_lower in (".html", ".htm"):
                 html_files.append(rel_file)
 
-            if size <= MAX_SECRET_SCAN_BYTES:
-                _scan_text_secrets(file_p.read_bytes(), rel_file, errors)
+            _scan_file_secrets(file_p, rel_file, ext_lower, errors, warnings)
 
     if file_count > max_files:
         errors.append(
@@ -746,19 +871,46 @@ def audit_site(
     redirect_sources: set[str] = set()
     has_spa_fallback = False
     if redirects_rel is not None:
-        r_text = (site_dir / redirects_rel).read_text(encoding="utf-8", errors="replace")
-        parsed_redirects = parse_redirects_text(r_text, rel_path=redirects_rel)
-        errors.extend(parsed_redirects.errors)
-        warnings.extend(parsed_redirects.warnings)
-        redirect_sources = parsed_redirects.sources
-        has_spa_fallback = parsed_redirects.has_spa_fallback
+        try:
+            r_text = (site_dir / redirects_rel).read_text(encoding="utf-8", errors="replace")
+            parsed_redirects = parse_redirects_text(r_text, rel_path=redirects_rel)
+            errors.extend(parsed_redirects.errors)
+            warnings.extend(parsed_redirects.warnings)
+            redirect_sources = parsed_redirects.sources
+            has_spa_fallback = parsed_redirects.has_spa_fallback
+        except OSError as exc:
+            errors.append(
+                AuditIssue(
+                    code="unreadable_redirects_file",
+                    path=redirects_rel,
+                    message=f"Could not read _redirects file: {exc}",
+                )
+            )
 
     for html_rel in html_files:
         html_path = site_dir / html_rel
-        if html_path.stat().st_size > MAX_HTML_SCAN_BYTES:
+        try:
+            if html_path.stat().st_size > MAX_HTML_SCAN_BYTES:
+                warnings.append(
+                    AuditIssue(
+                        code="html_link_scan_skipped",
+                        path=html_rel,
+                        message=f"Skipped local link extraction for oversized HTML file (> {MAX_HTML_SCAN_BYTES} bytes)",
+                    )
+                )
+                continue
+            html_text = html_path.read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:
+            errors.append(
+                AuditIssue(
+                    code="unreadable_html_file",
+                    path=html_rel,
+                    message=f"Could not read HTML file: {exc}",
+                )
+            )
             continue
         parser = _LinkExtractor()
-        parser.feed(html_path.read_text(encoding="utf-8", errors="replace"))
+        parser.feed(html_text)
         parser.close()
         for item in parser.refs:
             status, issue = _normalize_candidate_paths(

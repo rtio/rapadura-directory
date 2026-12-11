@@ -108,9 +108,18 @@ class ToolsTests(unittest.TestCase):
             (tmp_root / ".agents" / "skills" / "rapadura-pages" / "orphan.txt").write_text("bad", encoding="utf-8")
 
             # 5. Bundling `rapadura-pages` in a /mcp-only plugin without /mcp/pages
+            #    (even if an unselected sibling `mcp.json` mentions /mcp/pages)
             shutil.copytree(
                 tmp_root / "skills" / "rapadura-pages",
                 tmp_root / "platforms" / "copilot" / "rapadura" / "skills" / "rapadura-pages",
+            )
+            shutil.copytree(
+                tmp_root / "skills" / "rapadura-pages",
+                tmp_root / "platforms" / "codex" / "rapadura" / "skills" / "rapadura-pages",
+            )
+            (tmp_root / "platforms" / "codex" / "rapadura" / "mcp.json").write_text(
+                '{"mcpServers": {"rapadura-pages": {"type": "http", "url": "https://agents.rapadura.net/mcp/pages"}}}',
+                encoding="utf-8",
             )
 
             # 6. Secret pattern leak in docs/
@@ -125,6 +134,7 @@ class ToolsTests(unittest.TestCase):
             self.assertIn("missing required namespace", joined)
             self.assertIn("opencode.json missing mcp.servers", joined)
             self.assertIn("bundles rapadura-pages skill without configuring", joined)
+            self.assertIn("platforms/codex/rapadura/skills/rapadura-pages: bundles rapadura-pages skill without configuring https://agents.rapadura.net/mcp/pages in .mcp.json", joined)
             self.assertIn("orphan synced skill files", joined)
             self.assertIn("secret pattern 'rpd_live_'", joined)
 

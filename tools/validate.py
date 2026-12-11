@@ -298,24 +298,70 @@ def validate_schemas(catalog: Catalog, root: Path, errors: list[str]) -> None:
             return out
         return []
 
-    # Do not bundle `rapadura-pages` in plugins whose MCP config only connects `/mcp`.
+    def _resolve_plugin_rel(plugin_root: Path, rel: object) -> Path | None:
+        if not isinstance(rel, str) or not rel.strip():
+            return None
+        resolved_root = plugin_root.resolve()
+        candidate = (resolved_root / rel).resolve()
+        if candidate != resolved_root and not candidate.is_relative_to(resolved_root):
+            return None
+        return candidate
+
+    def _selected_mcp_config_has_pages(plugin_root: Path) -> tuple[bool, bool, str]:
+        """Return (is_plugin_bundle, configures_pages_url, label) for manifest-selected MCP config."""
+        cursor_manifest = plugin_root / ".cursor-plugin" / "plugin.json"
+        if cursor_manifest.is_file():
+            doc = json.loads(cursor_manifest.read_text(encoding="utf-8"))
+            cfg = _resolve_plugin_rel(plugin_root, doc.get("mcpServers"))
+            ok = cfg is not None and cfg.is_file() and pages_url in _json_strings(json.loads(cfg.read_text(encoding="utf-8")))
+            return True, ok, cfg.name if cfg else "mcpServers"
+
+        codex_manifest = plugin_root / ".codex-plugin" / "plugin.json"
+        if codex_manifest.is_file():
+            doc = json.loads(codex_manifest.read_text(encoding="utf-8"))
+            openai_ext = doc.get("extensions", {}).get("com.openai", {})
+            cfg = _resolve_plugin_rel(plugin_root, openai_ext.get("mcp_servers"))
+            ok = cfg is not None and cfg.is_file() and pages_url in _json_strings(json.loads(cfg.read_text(encoding="utf-8")))
+            return True, ok, cfg.name if cfg else "extensions.com.openai.mcp_servers"
+
+        claude_manifest = plugin_root / ".claude-plugin" / "plugin.json"
+        if claude_manifest.is_file():
+            doc = json.loads(claude_manifest.read_text(encoding="utf-8"))
+            mcp_ref = doc.get("mcpServers")
+            if isinstance(mcp_ref, dict):
+                return True, pages_url in _json_strings(mcp_ref), "plugin.json:mcpServers"
+            cfg = _resolve_plugin_rel(plugin_root, mcp_ref) if isinstance(mcp_ref, str) else (plugin_root / ".mcp.json")
+            ok = cfg is not None and cfg.is_file() and pages_url in _json_strings(json.loads(cfg.read_text(encoding="utf-8")))
+            return True, ok, cfg.name if cfg else ".mcp.json"
+
+        if (plugin_root / ".grok-plugin" / "plugin.json").is_file():
+            cfg = plugin_root / ".mcp.json"
+            ok = cfg.is_file() and pages_url in _json_strings(json.loads(cfg.read_text(encoding="utf-8")))
+            return True, ok, ".mcp.json"
+
+        gem_manifest = plugin_root / "gemini-extension.json"
+        if gem_manifest.is_file():
+            ok = pages_url in _json_strings(json.loads(gem_manifest.read_text(encoding="utf-8")))
+            return True, ok, "gemini-extension.json"
+
+        if (plugin_root / "plugin.json").is_file():
+            cfg = (plugin_root / "mcp_config.json") if (plugin_root / "mcp_config.json").is_file() else (plugin_root / "mcp.json")
+            ok = cfg.is_file() and pages_url in _json_strings(json.loads(cfg.read_text(encoding="utf-8")))
+            return True, ok, cfg.name
+
+        return False, False, ""
+
+    # Do not bundle `rapadura-pages` in plugins whose manifest-selected MCP config only connects `/mcp`.
     platforms_dir = root / "platforms"
     if platforms_dir.is_dir():
         for skills_dir in sorted(platforms_dir.rglob("skills")):
             if not skills_dir.is_dir() or not (skills_dir / "rapadura-pages").is_dir():
                 continue
             plugin_root = skills_dir.parent
-            mcp_cfgs = [
-                plugin_root / cfg_name
-                for cfg_name in ("mcp.json", ".mcp.json", "mcp_config.json", "gemini-extension.json")
-                if (plugin_root / cfg_name).is_file()
-            ]
-            if mcp_cfgs and not any(
-                pages_url in _json_strings(json.loads(cfg.read_text(encoding="utf-8")))
-                for cfg in mcp_cfgs
-            ):
+            is_bundle, has_pages_url, cfg_label = _selected_mcp_config_has_pages(plugin_root)
+            if is_bundle and not has_pages_url:
                 errors.append(
-                    f"{(skills_dir / 'rapadura-pages').relative_to(root)}: bundles rapadura-pages skill without configuring {pages_url}"
+                    f"{(skills_dir / 'rapadura-pages').relative_to(root)}: bundles rapadura-pages skill without configuring {pages_url} in {cfg_label}"
                 )
 
 

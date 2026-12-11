@@ -28,18 +28,25 @@ Use this workflow when configuring `_redirects`, client-side SPA routing (`React
    - For custom error pages, place `404.html` at the site root.
 
 2. **Validate `_redirects` locally before publishing:**
+   Resolve `<skill-dir>` to this installed skill's directory while keeping `./dist` relative to the site project root:
 
    ```sh
-   python3 scripts/check_redirects_and_dns.py --redirects ./dist/_redirects --site-dir ./dist --json
+   python3 '<skill-dir>/scripts/check_redirects_and_dns.py' \
+     --redirects ./dist/_redirects \
+     --site-dir ./dist \
+     --json
    ```
 
    Reference: [scripts/check_redirects_and_dns.py](scripts/check_redirects_and_dns.py). Fix duplicate sources, self-redirects, cycles, unsupported wildcards, or missing SPA `index.html` before deploying.
 
 3. **Probe live redirects after publishing:**
-   Confirm `plan_change` + user confirmation before publishing updated `_redirects` via `publish_site` / `rapadura publish`. Once `get_operation` succeeds, run the no-redirect probe against production:
+   Confirm `plan_change` + user confirmation before publishing updated `_redirects` via `publish_site` / `rapadura publish`. Once `get_operation` succeeds, run the no-redirect probe against production (replacing `'https://my-site.rapadura.space'` with the live site URL):
 
    ```sh
-   python3 scripts/check_redirects_and_dns.py --redirects ./dist/_redirects --live-url https://<slug>.rapadura.space --json
+   python3 '<skill-dir>/scripts/check_redirects_and_dns.py' \
+     --redirects ./dist/_redirects \
+     --live-url 'https://my-site.rapadura.space' \
+     --json
    ```
 
 ## Part B: Request and verify a custom domain
@@ -52,12 +59,12 @@ Use this workflow when configuring `_redirects`, client-side SPA routing (`React
    - Detaching a domain (`remove_domain`) takes effect immediately with no approval gate — always require explicit confirmation first.
 
 3. **Verify DNS records before and after approval:**
-   From the `request_domain` receipt, give the user the exact `_rapadura-verify.<domain>` TXT value and target `A` IP, instructing them to keep the `A` record **DNS-only (not CDN-proxied)** at least until the TLS certificate is issued. Verify DNS propagation and HTTPS redirect health locally with:
+   From the `request_domain` receipt, give the user the exact `_rapadura-verify.<domain>` TXT value and target `A` IP, instructing them to keep the `A` record **DNS-only (not CDN-proxied)** at least until the TLS certificate is issued. Verify DNS propagation and HTTPS redirect health locally (pass `--verify-token` using the bare token value *without* the `rapadura-verify=` prefix; the script adds the prefix automatically):
 
    ```sh
-   python3 scripts/check_redirects_and_dns.py \
-     --domain www.example.com \
-     --expected-ip <ip-from-receipt> \
-     --verify-token <token-from-receipt> \
+   python3 '<skill-dir>/scripts/check_redirects_and_dns.py' \
+     --domain 'www.example.com' \
+     --expected-ip '192.0.2.10' \
+     --verify-token 'your-verify-token' \
      --json
    ```

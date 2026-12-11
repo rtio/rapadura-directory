@@ -67,7 +67,7 @@
     "integrationType": "Claude Code Plugin Marketplace (`rapadura` + `rapadura-sites`)",
     "status": "Ready & installable now",
     "services": ["pages", "mcp"],
-    "capabilitiesSummary": "`rapadura` plugin (7 `/mcp/pages` tools + `rapadura-pages` skill; text output, no MCP Apps UI) + `rapadura-sites` plugin (20 `/mcp` site/domain/version tools + `rapadura-sites` & 3 static-site workflow skills)",
+    "capabilitiesSummary": "`rapadura` plugin (7 `/mcp/pages` tools; text output, no MCP Apps UI) + `rapadura-sites` plugin (20 `/mcp` site/domain/version tools + `rapadura-sites` & 3 static-site workflow skills)",
     "authAndOnboarding": "OAuth 2.1 DCR on connect (`/mcp`) or bearer token via `rapadura agent create`",
     "installLinkOrCommand": "`claude plugin marketplace add rtio/rapadura-directory` then `/plugin install rapadura-sites@rapadura` or `rapadura@rapadura`",
     "submissionLink": "Self-hosted Git marketplace ([.claude-plugin/marketplace.json](../.claude-plugin/marketplace.json)) + Plugin bundle review",

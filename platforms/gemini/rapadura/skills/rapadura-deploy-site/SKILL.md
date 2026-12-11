@@ -20,10 +20,10 @@ Use this workflow when turning a local project or static build folder into a liv
 ## Workflow
 
 1. **Detect or locate the built static directory:**
-   Run the bundled preflight script with `--detect` from the repository root (or point directly at `dist`, `out`, `public`, `_site`, or a plain HTML folder):
+   Resolve `<skill-dir>` to this installed skill's directory, keep `.` relative to the project root, and run the bundled preflight script (pass `dist`, `out`, `public`, `_site`, or a plain HTML folder directly instead of `. --detect` when already known):
 
    ```sh
-   python3 scripts/preflight_static_site.py . --detect --json
+   python3 '<skill-dir>/scripts/preflight_static_site.py' . --detect --json
    ```
 
    If a generator (`Vite`, `Astro`, `Next.js`, `Hugo`, `Eleventy`, `Jekyll`) is detected and its output folder has not been built yet, build it before re-running preflight. Detailed audit code reference: [scripts/preflight_static_site.py](scripts/preflight_static_site.py).
@@ -32,11 +32,11 @@ Use this workflow when turning a local project or static build folder into a liv
    The preflight audit fails (`exit 1`) on issues that would break a Linux-hosted Rapadura site or leak secrets:
    - Missing root `index.html`, symlinks, `.git/`, or `node_modules/`
    - Server-side code (`.php`, `.py`, `.rb`, `.sh`, `.asp`, `.jsp`, `.htaccess`) — Rapadura serves static assets only
-   - Environment files (`.env`, `.env.*` except `.env.example`), key/certificate/SQLite files, or embedded API tokens / private keys
+   - Environment files (`.env`, `.env.*` except `.env.example`), key/certificate/SQLite files, or embedded API tokens / private keys (stream-scanned across text bundles of any size)
    - Broken local HTML links/assets, `localhost`/`127.0.0.1` URLs, `..` path traversal, `_redirects` syntax errors, or **macOS/Windows case-sensitivity mismatches** (`App.css` vs `app.css`)
    - Exceeded member limits (`20,000` files, `100 MB` max file, `100 MB` max upload)
 
-   Also review warnings: add a root `404.html` if desired, and use content-hashed CSS/JS/image filenames when updating assets (Rapadura caches CSS/JS/images for 1 week while HTML uses `Cache-Control: no-cache`).
+   Also review warnings: inspect any `secret_scan_skipped` warning before uploading, add a root `404.html` if desired, and use content-hashed CSS/JS/image filenames when updating assets (Rapadura caches CSS/JS/images for 1 week while HTML uses `Cache-Control: no-cache`).
 
 3. **Choose the right upload transport:**
    Follow `transport_recommendation` from the preflight JSON output:

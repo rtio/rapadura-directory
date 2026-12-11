@@ -9,7 +9,9 @@ from pathlib import Path
 import sys
 import tempfile
 import threading
+import time
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -54,7 +56,7 @@ class _StubServer:
                 inner_self._serve(send_body=True)
 
             def _serve(inner_self, *, send_body: bool) -> None:
-                path = inner_self.path.split("?", 1)[0]
+                path = inner_self.path if inner_self.path in self.routes else inner_self.path.split("?", 1)[0]
                 if path in self.routes:
                     status, hdrs, body = self.routes[path]
                 else:
@@ -170,6 +172,27 @@ class PreflightScriptTests(unittest.TestCase):
             self.assertEqual(report["errors"][0]["code"], "broken_local_reference")
             self.assertIn("/missing.js", report["errors"][0]["message"])
 
+    def test_scans_oversized_js_bundle_for_secrets_and_validates_long_acyclic_chain_fast(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            site = Path(tmp)
+            (site / "index.html").write_text('<!doctype html><script src="/bundle.js"></script>', encoding="utf-8")
+            # Exceed previous 2 MiB skip threshold cleanly and verify secret detection.
+            fake_secret = "gh" + "p_1234567890abcdefghij123456"
+            padding = "x" * (2 * 1024 * 1024 + 5000)
+            (site / "bundle.js").write_text(f"const s='{fake_secret}';const p='{padding}';", encoding="utf-8")
+
+            chain = "\n".join(f"/step-{i} /step-{i + 1} 302" for i in range(2000))
+            t0 = time.monotonic()
+            parsed = preflight.parse_redirects_text(chain)
+            elapsed = time.monotonic() - t0
+            self.assertEqual(parsed.errors, [])
+            self.assertLess(elapsed, 1.0)
+
+            report = preflight.audit_site(site)
+            self.assertFalse(report["ok"])
+            codes = {err["code"] for err in report["errors"]}
+            self.assertIn("secret_detected", codes)
+
 
 class RedirectsAndLiveTests(unittest.TestCase):
     def test_redirects_validation_and_live_probing(self) -> None:
@@ -219,6 +242,38 @@ class RedirectsAndLiveTests(unittest.TestCase):
             self.assertIn("redirect_cycle", codes)
             self.assertIn("invalid_redirect_status", codes)
 
+    def test_unreadable_redirects_malformed_target_spa_asset_warning_and_dns_hardening(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            site = Path(tmp)
+            (site / "index.html").write_text("<h1>SPA</h1>", encoding="utf-8")
+            r_file = site / "_redirects"
+            r_file.write_text("/bad //[ 302\n/old /assets/missing.js 302\n/* /index.html 200\n", encoding="utf-8")
+            val = redirects_dns.validate_redirects_file(r_file, site_dir=site)
+            self.assertIn("invalid_redirect_target", {e.code for e in val.errors})
+            self.assertIn("missing_local_redirect_target", {w.code for w in val.warnings})
+
+            with mock.patch.object(Path, "read_text", side_effect=PermissionError("denied")):
+                unreadable = redirects_dns.validate_redirects_file(r_file)
+                self.assertIn("unreadable_redirects_file", {e.code for e in unreadable.errors})
+
+        fake_addrinfo = [
+            (2, 1, 6, "", ("192.0.2.10", 443)),
+            (2, 1, 6, "", ("192.0.2.99", 443)),
+        ]
+        with (
+            mock.patch.object(redirects_dns.socket, "getaddrinfo", return_value=fake_addrinfo),
+            mock.patch.object(redirects_dns, "_lookup_txt_records", return_value=(["rapadura-verify=abcd"], None)),
+            mock.patch.object(redirects_dns, "_single_probe", return_value=(200, {}, b"ok")),
+        ):
+            dns_report = redirects_dns.check_custom_domain(
+                "www.example.com",
+                expected_ip="192.0.2.10",
+                verify_token="abc",
+            )
+            err_codes = {e["code"] for e in dns_report["errors"]}
+            self.assertIn("extra_dns_ips", err_codes)
+            self.assertIn("verify_txt_mismatch", err_codes)
+
     def test_verify_live_site_single_and_compare_modes(self) -> None:
         broken_live_routes = {
             "/": (
@@ -245,6 +300,8 @@ class RedirectsAndLiveTests(unittest.TestCase):
             with redirect_stdout(io.StringIO()):
                 self.assertEqual(verify_live.main(["--url", live_srv.base_url]), 1)
                 self.assertEqual(verify_live.main(["--url", cand_srv.base_url]), 0)
+                # Partial asset coverage (max-assets=1 when 2 assets exist) must not pass cleanly.
+                self.assertEqual(verify_live.main(["--url", cand_srv.base_url, "--max-assets", "1"]), 1)
 
             buf = io.StringIO()
             with redirect_stdout(buf):
@@ -253,6 +310,47 @@ class RedirectsAndLiveTests(unittest.TestCase):
             payload = json.loads(buf.getvalue())
             self.assertEqual(payload["comparison"]["verdict"], "candidate_healthier")
             self.assertEqual(payload["comparison"]["broken_on_live_ok_on_candidate"], ["/app.css", "/bad.js"])
+
+            buf_inc = io.StringIO()
+            with redirect_stdout(buf_inc):
+                rc_inc = verify_live.main(["--url", live_srv.base_url, "--compare", cand_srv.base_url, "--max-assets", "1", "--json"])
+            self.assertEqual(rc_inc, 0)
+            payload_inc = json.loads(buf_inc.getvalue())
+            self.assertEqual(payload_inc["comparison"]["verdict"], "incomplete_coverage")
+
+    def test_verify_live_hardening_cross_origin_base_srcset_extensionless_and_queries(self) -> None:
+        live_routes = {
+            "/": (
+                200,
+                {"Content-Type": "text/html; charset=utf-8"},
+                b"<!doctype html><base href='/static/'><picture><source srcset='hero.webp 2x'></picture>"
+                b"<script src='/bundle'></script><script src='/app.js?v=1'></script><script src='/app.js?v=2'></script>",
+            ),
+            "/redirect-dead": (302, {"Content-Type": "text/html"}, b""),
+            "/static/hero.webp": (200, {"Content-Type": "image/webp"}, b"RIFF"),
+            "/bundle": (200, {"Content-Type": "text/html"}, b"<h1>not js</h1>"),
+            "/app.js?v=1": (404, {"Content-Type": "text/html"}, b"404"),
+            "/app.js?v=2": (200, {"Content-Type": "application/javascript"}, b"console.log(2)"),
+        }
+        with _StubServer(live_routes) as live_srv:
+            # Candidate server redirects cross-origin to live_srv!
+            cand_routes = {
+                "/": (302, {"Location": live_srv.base_url + "/", "Content-Type": "text/html"}, b""),
+            }
+            with _StubServer(cand_routes) as cand_srv:
+                live_report = verify_live.inspect_site_url(live_srv.base_url, ["/redirect-dead"])
+                err_codes = {e["code"] for e in live_report["errors"]}
+                self.assertIn("route_http_error", err_codes)
+                self.assertIn("asset_check_failed", err_codes)
+                checked_paths = {a["path"]: a for a in live_report["assets"]}
+                self.assertTrue(checked_paths["/static/hero.webp"]["ok"])
+                self.assertFalse(checked_paths["/bundle"]["ok"])
+                self.assertFalse(checked_paths["/app.js?v=1"]["ok"])
+                self.assertTrue(checked_paths["/app.js?v=2"]["ok"])
+
+                cand_report = verify_live.inspect_site_url(cand_srv.base_url, [], enforce_same_origin=True)
+                self.assertFalse(cand_report["ok"])
+                self.assertEqual(cand_report["errors"][0]["code"], "cross_origin_redirect")
 
 
 if __name__ == "__main__":

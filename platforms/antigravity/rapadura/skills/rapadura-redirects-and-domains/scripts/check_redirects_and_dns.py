@@ -5,9 +5,13 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass, field
+import ipaddress
 import json
 import os
 from pathlib import Path
+import posixpath
+import re
+import shlex
 import shutil
 import socket
 import ssl
@@ -19,6 +23,33 @@ from urllib.parse import urljoin, urlsplit
 
 DEFAULT_TIMEOUT_SECONDS = 10.0
 MAX_REDIRECT_HOPS = 5
+
+STATIC_ASSET_EXTENSIONS = {
+    ".css",
+    ".js",
+    ".mjs",
+    ".map",
+    ".wasm",
+    ".webmanifest",
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".gif",
+    ".svg",
+    ".webp",
+    ".avif",
+    ".ico",
+    ".woff",
+    ".woff2",
+    ".ttf",
+    ".otf",
+    ".mp4",
+    ".webm",
+    ".pdf",
+    ".json",
+    ".xml",
+    ".txt",
+}
 
 
 @dataclass
@@ -102,7 +133,11 @@ def validate_redirects_file(redirects_path: Path, site_dir: Path | None = None) 
         res.errors.append(Issue(code="missing_redirects_file", message=f"Redirects file not found: {redirects_path}"))
         return res
 
-    text = redirects_path.read_text(encoding="utf-8", errors="replace")
+    try:
+        text = redirects_path.read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        res.errors.append(Issue(code="unreadable_redirects_file", message=f"Could not read redirects file {redirects_path}: {exc}"))
+        return res
     seen_sources: dict[str, int] = {}
     local_edges: dict[str, tuple[str, int]] = {}
     spa_count = 0
@@ -199,6 +234,27 @@ def validate_redirects_file(redirects_path: Path, site_dir: Path | None = None) 
             )
             continue
 
+        try:
+            parsed_target = urlsplit(target)
+        except ValueError as exc:
+            res.errors.append(
+                Issue(
+                    code="invalid_redirect_target",
+                    line=lineno,
+                    message=f"Malformed redirect target {target!r}: {exc}",
+                )
+            )
+            continue
+        if target.startswith(("http://", "https://")) and not parsed_target.netloc:
+            res.errors.append(
+                Issue(
+                    code="invalid_redirect_target",
+                    line=lineno,
+                    message=f"External redirect target missing host: {target!r}",
+                )
+            )
+            continue
+
         if source in seen_sources:
             res.errors.append(
                 Issue(
@@ -222,22 +278,30 @@ def validate_redirects_file(redirects_path: Path, site_dir: Path | None = None) 
         if target.startswith("/"):
             local_edges[source] = (target, lineno)
 
+    checked: set[str] = set()
     for start_node in sorted(local_edges):
-        visited: set[str] = {start_node}
+        if start_node in checked:
+            continue
+        in_walk: set[str] = set()
         curr = start_node
         while curr in local_edges:
+            if curr in checked or curr in in_walk:
+                break
+            in_walk.add(curr)
             nxt, line_no = local_edges[curr]
-            if nxt in visited:
+            if nxt in in_walk:
                 res.errors.append(
                     Issue(
                         code="redirect_cycle",
                         line=line_no,
-                        message=f"Redirect cycle detected involving {start_node!r} -> {nxt!r}",
+                        message=f"Redirect cycle detected involving {curr!r} -> {nxt!r}",
                     )
                 )
                 break
-            visited.add(nxt)
+            if nxt in checked:
+                break
             curr = nxt
+        checked.update(in_walk)
 
     if site_dir is not None:
         if not site_dir.is_dir():
@@ -258,7 +322,8 @@ def validate_redirects_file(redirects_path: Path, site_dir: Path | None = None) 
                     target_path = urlsplit(rule.target).path
                     if target_path in local_edges:
                         continue
-                    if not res.has_spa_fallback:
+                    target_ext = posixpath.splitext(target_path)[1].lower()
+                    if not res.has_spa_fallback or target_ext in STATIC_ASSET_EXTENSIONS:
                         res.warnings.append(
                             Issue(
                                 code="missing_local_redirect_target",
@@ -408,6 +473,21 @@ def probe_live_redirects(
     return {"live_url": live_url, "checks": checks, "errors": errors}
 
 
+def _parse_txt_line(raw: str) -> str:
+    stripped = raw.strip()
+    if not stripped:
+        return ""
+    try:
+        tokens = shlex.split(stripped)
+        if tokens:
+            return "".join(tokens)
+    except ValueError:
+        chunks = re.findall(r'"([^"]*)"', stripped)
+        if chunks:
+            return "".join(chunks)
+    return stripped.strip('"')
+
+
 def _lookup_txt_records(record_name: str, timeout: float) -> tuple[list[str] | None, str | None]:
     """Query TXT records using `dig` or `nslookup`; returns (records, warning_code)."""
     dig_bin = shutil.which("dig")
@@ -421,8 +501,8 @@ def _lookup_txt_records(record_name: str, timeout: float) -> tuple[list[str] | N
                 check=False,
             )
             if proc.returncode == 0:
-                values = [line.strip().strip('"') for line in proc.stdout.splitlines() if line.strip()]
-                return values, None
+                values = [_parse_txt_line(line) for line in proc.stdout.splitlines() if line.strip()]
+                return [v for v in values if v], None
         except subprocess.SubprocessError:
             pass
 
@@ -440,7 +520,7 @@ def _lookup_txt_records(record_name: str, timeout: float) -> tuple[list[str] | N
             for line in proc.stdout.splitlines():
                 if "text =" in line or "rapadura-verify=" in line:
                     _, _, rhs = line.partition("text =")
-                    candidate = (rhs or line).strip().strip('"')
+                    candidate = _parse_txt_line(rhs or line)
                     if candidate:
                         values.append(candidate)
             return values, None
@@ -477,17 +557,63 @@ def check_custom_domain(
     except OSError as exc:
         errors.append(Issue(code="dns_resolution_failed", message=f"DNS resolution failed for {domain!r}: {exc}").to_dict())
 
-    if expected_ip and ips and expected_ip not in ips:
-        errors.append(
-            Issue(
-                code="unexpected_dns_ip",
-                message=f"{domain} resolves to {ips}, expected {expected_ip!r} (A record, DNS-only)",
-            ).to_dict()
-        )
-    elif expected_ip and not ips and not errors:
-        errors.append(
-            Issue(code="unexpected_dns_ip", message=f"No DNS IP addresses resolved for {domain!r} (expected {expected_ip!r})").to_dict()
-        )
+    if expected_ip:
+        try:
+            exp_addr = ipaddress.ip_address(expected_ip.strip())
+            exp_norm = str(exp_addr)
+            same_family: list[str] = []
+            other_family: list[str] = []
+            for raw_ip in ips:
+                try:
+                    parsed_ip = ipaddress.ip_address(raw_ip)
+                except ValueError:
+                    other_family.append(raw_ip)
+                    continue
+                if parsed_ip.version == exp_addr.version:
+                    norm_ip = str(parsed_ip)
+                    if norm_ip not in same_family:
+                        same_family.append(norm_ip)
+                else:
+                    other_family.append(str(parsed_ip))
+
+            if not ips and not errors:
+                errors.append(
+                    Issue(
+                        code="unexpected_dns_ip",
+                        message=f"No DNS IP addresses resolved for {domain!r} (expected {exp_norm!r})",
+                    ).to_dict()
+                )
+            elif ips:
+                if exp_norm not in same_family:
+                    errors.append(
+                        Issue(
+                            code="unexpected_dns_ip",
+                            message=f"{domain} IPv{exp_addr.version} records {same_family} do not contain {exp_norm!r}",
+                        ).to_dict()
+                    )
+                else:
+                    extras = [ip for ip in same_family if ip != exp_norm]
+                    if extras:
+                        errors.append(
+                            Issue(
+                                code="extra_dns_ips",
+                                message=f"{domain} resolves to extra IPv{exp_addr.version} address(es) {extras} alongside {exp_norm!r}; remove stale records",
+                            ).to_dict()
+                        )
+                if other_family:
+                    warnings.append(
+                        Issue(
+                            code="other_family_dns_ips",
+                            message=f"{domain} also resolves to non-IPv{exp_addr.version} address(es) {other_family}; verify they match the Rapadura gateway",
+                        ).to_dict()
+                    )
+        except ValueError as exc:
+            errors.append(
+                Issue(
+                    code="invalid_expected_ip",
+                    message=f"Invalid --expected-ip value {expected_ip!r}: {exc}",
+                ).to_dict()
+            )
 
     txt_name = f"_rapadura-verify.{domain}"
     txt_values, txt_warn = _lookup_txt_records(txt_name, timeout)
@@ -500,11 +626,11 @@ def check_custom_domain(
         )
     elif verify_token is not None:
         expected_txt = f"rapadura-verify={verify_token}"
-        if not txt_values or not any(expected_txt in val for val in txt_values):
+        if not txt_values or not any(val == expected_txt for val in txt_values):
             errors.append(
                 Issue(
                     code="verify_txt_mismatch",
-                    message=f"TXT lookup for {txt_name} did not contain {expected_txt!r} (got {txt_values})",
+                    message=f"TXT lookup for {txt_name} did not contain exact record {expected_txt!r} (got {txt_values})",
                 ).to_dict()
             )
 
