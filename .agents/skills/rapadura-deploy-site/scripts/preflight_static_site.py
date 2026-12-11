@@ -30,6 +30,7 @@ MAX_SECRET_PATTERN_CHARS = 255
 SECRET_SCAN_OVERLAP_CHARS = MAX_SECRET_PATTERN_CHARS + 64
 MAX_HTML_SCAN_BYTES = 5 * 1024 * 1024
 MAX_PUNYCODE_NFC_PAYLOAD_CHARS = 128
+MAX_IDN_HOST_PREVIEW_CHARS = 120
 SYNTHETIC_SITE_ORIGIN = "https://site.invalid"
 
 TEXT_SECRET_SCAN_EXTENSIONS = {
@@ -1019,13 +1020,35 @@ def _validate_ace_label(label: str) -> str:
     return "unvalidated"
 
 
+def _format_idn_host_preview(decoded_host: str) -> str:
+    """Return a bounded, ASCII-safe preview of a decoded host for diagnostic messages."""
+    prefix = decoded_host[:MAX_IDN_HOST_PREVIEW_CHARS]
+    truncated = len(decoded_host) > MAX_IDN_HOST_PREVIEW_CHARS
+    rendered = ascii(prefix)
+    if len(rendered) > MAX_IDN_HOST_PREVIEW_CHARS + 2:
+        used = 0
+        end = 0
+        for idx, ch in enumerate(prefix):
+            ch_len = 2 if ch == "'" else len(ascii(ch)) - 2
+            if used + ch_len > MAX_IDN_HOST_PREVIEW_CHARS and idx > 0:
+                break
+            used += ch_len
+            end = idx + 1
+        rendered = ascii(prefix[:end])
+        truncated = truncated or end < len(prefix)
+    if truncated:
+        return f"{rendered}... (truncated, {len(decoded_host)} chars)"
+    return rendered
+
+
 def _unvalidated_idn_base_issue(decoded_host: str) -> AuditIssue:
+    host_preview = _format_idn_host_preview(decoded_host)
     return AuditIssue(
         code="unvalidated_idn_base_host",
         message=(
-            f"Cannot validate non-ASCII or Punycode <base href> host {decoded_host!r} without browser UTS #46 "
-            "non-transitional IDNA tables; dependent relative link checks under this base are incomplete"
-            "—verify host validity and relative URLs in a browser before deploying"
+            f"Cannot validate non-ASCII or Punycode <base href> host {host_preview} without browser UTS #46 "
+            "non-transitional IDNA tables; dependent relative link checks under this base are incomplete - "
+            "verify host validity and relative URLs in a browser before deploying"
         ),
     )
 

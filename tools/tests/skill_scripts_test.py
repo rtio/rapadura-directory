@@ -1089,7 +1089,67 @@ class PreflightScriptTests(unittest.TestCase):
                 idn_rep = preflight.audit_site(tab_auth)
                 self.assertTrue(idn_rep["ok"], idn_base)
                 self.assertEqual(idn_rep["errors"], [], idn_base)
-                self.assertIn("unvalidated_idn_base_host", {w["code"] for w in idn_rep["warnings"]}, idn_base)
+                idn_warnings = [w for w in idn_rep["warnings"] if w["code"] == "unvalidated_idn_base_host"]
+                self.assertEqual(len(idn_warnings), 1, idn_base)
+                idn_warn = idn_warnings[0]
+                self.assertEqual(idn_warn["path"], "index.html", idn_base)
+                self.assertEqual(idn_warn["line"], 1, idn_base)
+                self.assertTrue(idn_warn["message"].isascii(), idn_base)
+                self.assertLess(len(idn_warn["message"]), 512, idn_base)
+
+            for prefix_count in (4096, 16384):
+                ipv4_prefix = "\U0001ccf0" * prefix_count
+                (tab_auth / "index.html").write_text(
+                    f'<!doctype html><base href="https://{ipv4_prefix}1.2.3.4/assets/"><script src="app.js"></script>',
+                    encoding="utf-8",
+                )
+                bounded_rep = preflight.audit_site(tab_auth)
+                self.assertTrue(bounded_rep["ok"], prefix_count)
+                self.assertEqual(bounded_rep["errors"], [], prefix_count)
+                bounded_warns = [w for w in bounded_rep["warnings"] if w["code"] == "unvalidated_idn_base_host"]
+                self.assertEqual(len(bounded_warns), 1, prefix_count)
+                bounded_warn = bounded_warns[0]
+                self.assertEqual(bounded_warn["path"], "index.html", prefix_count)
+                self.assertEqual(bounded_warn["line"], 1, prefix_count)
+                self.assertTrue(bounded_warn["message"].isascii(), prefix_count)
+                self.assertLess(len(bounded_warn["message"]), 512, prefix_count)
+                self.assertIn(f"... (truncated, {prefix_count + 7} chars)", bounded_warn["message"], prefix_count)
+
+            self.assertEqual(
+                preflight._format_idn_host_preview("\U0001ccf0" * 13),
+                "'" + "\\U0001ccf0" * 12 + "'... (truncated, 13 chars)",
+            )
+            mixed_preview = preflight._format_idn_host_preview("'" * 61 + '"' + "é")
+            self.assertTrue(mixed_preview.isascii())
+            self.assertLess(len(mixed_preview), 200)
+            self.assertIn("... (truncated, 63 chars)", mixed_preview)
+
+            (tab_auth / "index.html").write_text(
+                '<!doctype html><base href="https://ca&#xA7F1;e.example/assets/"><script src="app.js"></script>',
+                encoding="utf-8",
+            )
+            short_idn_rep = preflight.audit_site(tab_auth)
+            self.assertTrue(short_idn_rep["ok"])
+            short_idn_warns = [w for w in short_idn_rep["warnings"] if w["code"] == "unvalidated_idn_base_host"]
+            self.assertEqual(len(short_idn_warns), 1)
+            self.assertIn("'ca\\ua7f1e.example'", short_idn_warns[0]["message"])
+            self.assertNotIn("(truncated,", short_idn_warns[0]["message"])
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(ROOT / "skills" / "rapadura-deploy-site" / "scripts" / "preflight_static_site.py"),
+                    str(tab_auth),
+                ],
+                env={**os.environ, "PYTHONIOENCODING": "ascii"},
+                capture_output=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(proc.stderr, b"")
+            stdout_text = proc.stdout.decode("ascii")
+            self.assertIn("[unvalidated_idn_base_host]", stdout_text)
+            self.assertIn("index.html:1", stdout_text)
+            self.assertIn("'ca\\ua7f1e.example'", stdout_text)
 
             for local_dec_base in (
                 "ht&#9;tp:localhost/assets/",
