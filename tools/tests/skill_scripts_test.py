@@ -966,7 +966,10 @@ class PreflightScriptTests(unittest.TestCase):
             bin_dir = root / "fake_bin"
             bin_dir.mkdir()
             stub = bin_dir / "rapadura"
-            stub.write_text(f"#!{sys.executable}\nimport json, sys\nprint(json.dumps(sys.argv[1:]))\n", encoding="utf-8")
+            stub.write_text(
+                f"#!/bin/sh\nexec {shlex.quote(sys.executable)} -c 'import json, sys; print(json.dumps(sys.argv[1:]))' \"$@\"\n",
+                encoding="utf-8",
+            )
             os.chmod(stub, 0o755)
 
             base_env = {"PATH": f"{bin_dir}:{os.environ.get('PATH', '/usr/bin:/bin')}"}
@@ -982,6 +985,56 @@ class PreflightScriptTests(unittest.TestCase):
             )
             self.assertEqual(with_slug.returncode, 0, with_slug.stderr)
             self.assertEqual(json.loads(with_slug.stdout), ["publish", str(spaced), "--site", "demo-site", "--json"])
+
+    def test_preflight_round9_mixed_authority_slashes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            # 1. Mixed/surplus slashes in external HTTP(S) authority preserve the host cleanly.
+            ext = root / "ext"
+            ext.mkdir()
+            for base_val in (r"https://\cdn.example.test/assets/", "///cdn.example.test/assets/", r"http:\\\example.test:8080\assets/"):
+                (ext / "index.html").write_text(
+                    f'<!doctype html><base href="{base_val}"><script src="app.js"></script>',
+                    encoding="utf-8",
+                )
+                rep = preflight.audit_site(ext)
+                self.assertTrue(rep["ok"], (base_val, rep["errors"]))
+
+            # 2. Scheme-less multi-slash authority with localhost (\\\localhost/assets/) must NOT resolve locally.
+            local_trap = root / "local_trap"
+            (local_trap / "localhost" / "assets").mkdir(parents=True)
+            (local_trap / "localhost" / "assets" / "app.js").write_text("console.log(1);", encoding="utf-8")
+            (local_trap / "index.html").write_text(
+                r'<!doctype html><base href="\\\localhost/assets/"><script src="app.js"></script>',
+                encoding="utf-8",
+            )
+            trap_rep = preflight.audit_site(local_trap)
+            self.assertFalse(trap_rep["ok"])
+            self.assertIn("localhost_reference", {e["code"] for e in trap_rep["errors"]})
+
+            # 3. Single leading backslash (\assets/ and https:\assets/) remains local root-relative.
+            single_slash = root / "single_slash"
+            (single_slash / "assets").mkdir(parents=True)
+            (single_slash / "assets" / "app.js").write_text("console.log(1);", encoding="utf-8")
+            for rel_base in (r"\assets/", r"https:\assets/"):
+                (single_slash / "index.html").write_text(
+                    f'<!doctype html><base href="{rel_base}"><script src="app.js"></script>',
+                    encoding="utf-8",
+                )
+                self.assertTrue(preflight.audit_site(single_slash)["ok"], rel_base)
+
+            # 4. Empty-host authority prefixes fail as malformed_url.
+            empty_auth = root / "empty_auth"
+            empty_auth.mkdir()
+            for bad_base in (r"https://\\", "///", "http:///", "///?q=1"):
+                (empty_auth / "index.html").write_text(
+                    f'<!doctype html><base href="{bad_base}"><h1>X</h1>',
+                    encoding="utf-8",
+                )
+                bad_rep = preflight.audit_site(empty_auth)
+                self.assertFalse(bad_rep["ok"], bad_base)
+                self.assertIn("malformed_url", {e["code"] for e in bad_rep["errors"]}, bad_base)
 
 
 class RedirectsAndLiveTests(unittest.TestCase):
@@ -2298,6 +2351,100 @@ class RedirectsAndLiveTests(unittest.TestCase):
             l3_rep = verify_live.inspect_site_url(l3.base_url, ["/about"])
             c3_rep = verify_live.inspect_site_url(c3.base_url, ["/about"])
             self.assertEqual(verify_live.compare_sites(l3_rep, c3_rep)["verdict"], "candidate_healthier")
+
+    def test_verify_live_round9_base_role_chunked_crlf_and_http10_te(self) -> None:
+        # 1. Malformed <base href> and malformed asset URL with identical raw string stay distinct roles.
+        live_base_and_asset = {
+            "/": (
+                200,
+                {"Content-Type": "text/html"},
+                b"<!doctype html><base href='http://[::1'><script src='http://[::1'></script>",
+            ),
+        }
+        cand_fixed_base_kept_asset = {
+            "/": (
+                200,
+                {"Content-Type": "text/html"},
+                b"<!doctype html><script src='http://[::1'></script><script src='http://[::1'></script>",
+            ),
+        }
+        with _StubServer(live_base_and_asset) as lb, _StubServer(cand_fixed_base_kept_asset) as cb:
+            lb_rep = verify_live.inspect_site_url(lb.base_url, [])
+            cb_rep = verify_live.inspect_site_url(cb.base_url, [])
+            self.assertEqual(len(lb_rep["errors"]), 2)
+            self.assertEqual(len(cb_rep["errors"]), 2)
+            self.assertEqual({e.get("role") for e in lb_rep["errors"]}, {"base", "asset"})
+            # Live has 2 distinct malformed errors (base + asset); candidate has 1 distinct asset error.
+            self.assertEqual(verify_live.compare_sites(lb_rep, cb_rep)["verdict"], "candidate_healthier")
+
+        # 2. Chunked framing requires final CRLF after 0-chunk and rejects Transfer-Encoding on HTTP/1.0.
+        responses = {
+            "/": b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 9\r\n\r\n<h1>H</h1>",
+            "/missing-crlf-ows": (
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked \r\n\r\n"
+                b"5\r\nhello\r\n0\r\n"
+            ),
+            "/missing-crlf": (
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\n\r\n"
+                b"5\r\nhello\r\n0\r\n"
+            ),
+            "/trailer-ok": (
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked \r\n\r\n"
+                b"5\r\nhello\r\n0\r\nX-Trailer: ok\r\n\r\n"
+            ),
+            "/http10-te": (
+                b"HTTP/1.0 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked \r\n\r\n"
+                b"5\r\nhello\r\n0\r\n\r\n"
+            ),
+            "/http10-cl-ok": b"HTTP/1.0 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 5\r\n\r\nhello",
+        }
+        raw_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        raw_sock.bind(("127.0.0.1", 0))
+        raw_sock.listen(16)
+        raw_port = raw_sock.getsockname()[1]
+        stop_evt = threading.Event()
+
+        def _handle_conn(conn: socket.socket) -> None:
+            with conn:
+                req_buf = b""
+                while b"\r\n\r\n" not in req_buf:
+                    data = conn.recv(4096)
+                    if not data:
+                        break
+                    req_buf += data
+                first_line = req_buf.split(b"\r\n", 1)[0].decode("ascii", errors="replace")
+                parts = first_line.split()
+                req_path = parts[1] if len(parts) >= 2 else "/"
+                conn.sendall(responses.get(req_path, b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n"))
+
+        def _serve_raw() -> None:
+            while not stop_evt.is_set():
+                try:
+                    raw_sock.settimeout(0.1)
+                    conn, _ = raw_sock.accept()
+                except socket.timeout:
+                    continue
+                except OSError:
+                    break
+                threading.Thread(target=_handle_conn, args=(conn,), daemon=True).start()
+
+        srv_thread = threading.Thread(target=_serve_raw, daemon=True)
+        srv_thread.start()
+        try:
+            raw_base = f"http://127.0.0.1:{raw_port}"
+            for trunc_route in ("/missing-crlf-ows", "/missing-crlf", "/http10-te"):
+                trunc_rep = verify_live.inspect_site_url(raw_base, [trunc_route], timeout=2.0)
+                self.assertTrue(trunc_rep["reachable"], trunc_route)
+                self.assertEqual([e["code"] for e in trunc_rep["errors"]], ["incomplete_response"], trunc_route)
+                self.assertEqual(trunc_rep["routes"][1]["status"], 200, trunc_route)
+
+            ok_rep = verify_live.inspect_site_url(raw_base, ["/trailer-ok", "/http10-cl-ok"], timeout=2.0)
+            self.assertTrue(ok_rep["ok"], ok_rep)
+            self.assertEqual({r["route"]: r["bytes"] for r in ok_rep["routes"]}, {"/": 9, "/trailer-ok": 5, "/http10-cl-ok": 5})
+        finally:
+            stop_evt.set()
+            srv_thread.join(timeout=2)
+            raw_sock.close()
 
 
 if __name__ == "__main__":

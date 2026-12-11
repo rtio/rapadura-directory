@@ -779,14 +779,27 @@ def _validate_http_authority(
     return doc_url, True, None
 
 
-def _normalize_special_scheme_slashes(raw_url: str) -> str:
-    """Normalize literal backslashes before '?' or '#' to '/' for WHATWG special-scheme URLs."""
+def _normalize_special_scheme_base(raw_url: str) -> str:
+    """Normalize WHATWG special-scheme backslashes and surplus authority slashes before urlsplit()."""
     cut = len(raw_url)
     for sep in ("?", "#"):
         idx = raw_url.find(sep)
         if idx != -1 and idx < cut:
             cut = idx
-    return raw_url[:cut].replace("\\", "/") + raw_url[cut:]
+    head = raw_url[:cut].replace("\\", "/")
+    tail = raw_url[cut:]
+    m = SPECIAL_SCHEME_PREFIX_RE.match(head)
+    if m:
+        scheme = m.group(0).lower()
+        rest = head[m.end() :]
+        if scheme == "http:":
+            return "http://" + rest.lstrip("/") + tail
+        if rest.startswith("//"):
+            return "https://" + rest.lstrip("/") + tail
+        return scheme + rest + tail
+    if head.startswith("//"):
+        return "//" + head.lstrip("/") + tail
+    return head + tail
 
 
 def _resolve_document_base(
@@ -804,7 +817,7 @@ def _resolve_document_base(
     if not trimmed or "{{" in trimmed or "${" in trimmed:
         return doc_url, False, None
     if SPECIAL_SCHEME_PREFIX_RE.match(trimmed) or not URI_SCHEME_PREFIX_RE.match(trimmed):
-        trimmed = _normalize_special_scheme_slashes(trimmed)
+        trimmed = _normalize_special_scheme_base(trimmed)
     try:
         parts = urlsplit(trimmed)
     except ValueError as exc:
@@ -821,14 +834,7 @@ def _resolve_document_base(
         # Same-scheme relative reference against the HTTPS site origin (RFC 3986 / WHATWG URL).
         stripped_scheme_prefix = True
     elif scheme_lower == "http" and not parts.netloc:
-        stripped_path = parts.path.lstrip("/")
-        if trimmed.lower().startswith("http://") or not stripped_path:
-            return doc_url, False, AuditIssue(code="malformed_url", message=f"Malformed <base href> {base_href!r}: missing host")
-        try:
-            rebuilt_parts = urlsplit("http://" + stripped_path)
-        except ValueError as exc:
-            return doc_url, False, AuditIssue(code="malformed_url", message=f"Malformed <base href> {base_href!r}: {exc}")
-        return _validate_http_authority(rebuilt_parts, base_href, doc_url)
+        return doc_url, False, AuditIssue(code="malformed_url", message=f"Malformed <base href> {base_href!r}: missing host")
     elif scheme_lower in ("http", "https"):
         return _validate_http_authority(parts, base_href, doc_url)
     elif parts.scheme:
@@ -841,6 +847,9 @@ def _resolve_document_base(
                 )
             return doc_url, True, None
         return trimmed, False, None
+
+    if not parts.scheme and trimmed.startswith("//") and not parts.netloc:
+        return doc_url, False, AuditIssue(code="malformed_url", message=f"Malformed <base href> {base_href!r}: missing host")
 
     if parts.netloc:
         return _validate_http_authority(parts, base_href, doc_url)

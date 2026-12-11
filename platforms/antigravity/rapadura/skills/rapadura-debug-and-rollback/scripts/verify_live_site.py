@@ -277,13 +277,35 @@ class _NormalizedHTTPResponse(http.client.HTTPResponse):
             or (100 <= self.status < 200)
             or self._method == "HEAD"
         )
-        if not is_bodyless and te_tokens == ["chunked"]:
+        if not is_bodyless and self.version >= 11 and te_tokens == ["chunked"]:
             self.chunked = True
             self.chunk_left = None
             self.length = None
         else:
             self.chunked = False
             self.chunk_left = None
+
+    def _read_and_discard_trailer(self):
+        max_line = getattr(http.client, "_MAXLINE", 65536)
+        max_trailers = getattr(self, "_max_headers", None)
+        if max_trailers is None:
+            max_trailers = getattr(http.client, "_MAXHEADERS", 100)
+        trailers_read = 0
+        while True:
+            line = self.fp.readline(max_line + 1)
+            if len(line) > max_line:
+                raise http.client.LineTooLong("trailer line")
+            if not line:
+                self._close_conn()
+                raise http.client.IncompleteRead(b"")
+            if line == b"\r\n":
+                break
+            if not line.endswith(b"\r\n"):
+                self._close_conn()
+                raise http.client.IncompleteRead(b"")
+            trailers_read += 1
+            if trailers_read > max_trailers:
+                raise http.client.HTTPException(f"got more than {max_trailers} trailers")
 
 
 class _NormalizedHTTPConnection(http.client.HTTPConnection):
@@ -414,6 +436,8 @@ def _read_response_stream(
         raw_te_headers = [headers["transfer-encoding"]]
     te_tokens = _parse_transfer_encoding(raw_te_headers)
     if not is_bodyless and raw_te_headers:
+        if http_resp is not None and getattr(http_resp, "version", 11) < 11:
+            raise http.client.HTTPException(f"Transfer-Encoding not supported in HTTP/1.0 response: {raw_te_headers!r}")
         if te_tokens == ["chunked"]:
             is_chunked = True
             if http_resp is not None and not getattr(http_resp, "chunked", False):
@@ -791,6 +815,7 @@ def inspect_site_url(
                         {
                             "code": "malformed_asset_url",
                             "route": route,
+                            "role": "base",
                             "asset": parser.base_href,
                             "url": target_url,
                             "message": f"Malformed <base href> {parser.base_href!r}: {exc}",
@@ -811,6 +836,7 @@ def inspect_site_url(
                         {
                             "code": "malformed_asset_url",
                             "route": route,
+                            "role": "asset",
                             "asset": raw_asset,
                             "url": target_url,
                             "message": f"Malformed asset URL {raw_asset!r}: {exc}",
@@ -1073,13 +1099,17 @@ def inspect_site_url(
 
 
 def _distinct_malformed_asset_error_count(report: dict[str, object]) -> int:
-    seen: set[tuple[str, str]] = set()
+    seen: set[tuple[str, str, str]] = set()
     for err in report["errors"]:  # type: ignore[index]
         if err.get("code") != "malformed_asset_url":
             continue
         doc_context = str(err["route"] if err.get("route") is not None else (err.get("url") or ""))
+        role = err.get("role")
+        if role is None:
+            msg = str(err.get("message") or "")
+            role = "base" if msg.startswith("Malformed <base href>") else "asset"
         ref = str(err["asset"] if err.get("asset") is not None else (err.get("message") or ""))
-        seen.add((doc_context, ref))
+        seen.add((doc_context, str(role), ref))
     return len(seen)
 
 
