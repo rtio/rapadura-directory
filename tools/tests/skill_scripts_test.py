@@ -1062,6 +1062,11 @@ class PreflightScriptTests(unittest.TestCase):
                 f"https://{'ß' * 32}.example/assets/",
                 "https://caf%C3%A9.example/assets/",
                 "https://a\u200db.example/assets/",
+                "https://café.example/assets/",
+                "https://café.1../assets/",
+                "https://café.0xzz/assets/",
+                "https://ＸＮ－－ｃａｆ－ｄｍａ.example/assets/",
+                "https://xn--caf-dma.example/assets/",
             ):
                 (tab_auth / "index.html").write_text(
                     f'<!doctype html><base href="{idn_base}"><script src="app.js"></script>',
@@ -1090,6 +1095,7 @@ class PreflightScriptTests(unittest.TestCase):
                 "https://localho\u017ft/",
                 "https://１２７。１/",
                 "https://127.\u00b2/",
+                "https://loc\u3164alhost/",
             ):
                 (tab_auth / "index.html").write_text(
                     f'<!doctype html><base href="{local_dec_base}"><script src="app.js"></script>',
@@ -1115,6 +1121,22 @@ class PreflightScriptTests(unittest.TestCase):
                 "https://a\u202eb.example/",
                 "https://２５６．１．１．１/",
                 "https://a\u2024b.example/",
+                "https://ｘｎ－－/",
+                "https://xn--/",
+                "https://%78n--/",
+                "https://x\u200bn--/",
+                "https://ｘｎ－－a/",
+                "https://ｘｎ－－abc-/",
+                "https://ｘｎ－－9999999999/",
+                "https://café.xn--/",
+                "https://xn--café.example/",
+                "https://café.1/",
+                "https://café.１/",
+                "https://café.1./",
+                "https://café.08/",
+                "https://café.0x1/",
+                "https://café.0x/",
+                "https://café.\u00b2/",
             ):
                 (tab_auth / "index.html").write_text(
                     f'<!doctype html><base href="{bad_host_base}"><script src="app.js"></script>',
@@ -1130,6 +1152,7 @@ class PreflightScriptTests(unittest.TestCase):
                 "https://93.184.216.34/assets/",
                 "https://1.2.3.0x10/assets/",
                 "https://127.0.0.1.example/assets/",
+                "https://ｅｘａｍｐｌｅ.com/assets/",
             ):
                 (tab_auth / "index.html").write_text(
                     f'<!doctype html><base href="{public_ipv4_or_domain_base}"><script src="app.js"></script>',
