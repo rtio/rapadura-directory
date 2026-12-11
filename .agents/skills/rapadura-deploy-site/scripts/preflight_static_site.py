@@ -17,6 +17,7 @@ import re
 import shlex
 import stat
 import sys
+import unicodedata
 from urllib.parse import SplitResult, quote, unquote, unquote_to_bytes, urljoin, urlsplit, urlunsplit
 
 MAX_FILES_DEFAULT = 20000
@@ -199,6 +200,12 @@ HTML_WHITESPACE_STRIP = " \t\n\f\r"
 URL_ASCII_TRIM = "".join(chr(c) for c in range(0x21))
 URL_TAB_NEWLINE_STRIP = str.maketrans("", "", "\t\r\n")
 FORBIDDEN_DOMAIN_CHARS = frozenset("#/:<>?@[\\]^|%")
+IDNA_LABEL_DOTS = frozenset({"\u3002", "\uff0e", "\uff61"})
+UTS46_DISALLOWED_BIDI_CONTROLS = frozenset({
+    0x061C, 0x200E, 0x200F,
+    0x202A, 0x202B, 0x202C, 0x202D, 0x202E,
+    0x2066, 0x2067, 0x2068, 0x2069,
+})
 NON_BLOCKING_BASE_ISSUE_CODES = frozenset({"unvalidated_idn_base_host"})
 SRCSET_WIDTH_RE = re.compile(r"^[0-9]+w$")
 SRCSET_DENSITY_RE = re.compile(r"^(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?x$")
@@ -831,6 +838,52 @@ def _parse_whatwg_ipv4(ascii_domain: str) -> ipaddress.IPv4Address | None:
     return ipaddress.IPv4Address(ipv4)
 
 
+def _is_uts46_ignored(cp: int) -> bool:
+    return (
+        cp in (0x00AD, 0x034F, 0x200B, 0xFEFF)
+        or (0x17B4 <= cp <= 0x17B5)
+        or (0x180B <= cp <= 0x180F)
+        or (0x2060 <= cp <= 0x2064)
+        or (0x206A <= cp <= 0x206F)
+        or (0xFE00 <= cp <= 0xFE0F)
+        or (0x1BCA0 <= cp <= 0x1BCA3)
+        or (0x1D173 <= cp <= 0x1D17A)
+        or (0xE0100 <= cp <= 0xE01EF)
+    )
+
+
+def _normalize_domain_host(decoded_host: str) -> str | None:
+    """Normalize browser-equivalent domain chars and reject universally disallowed UTS #46 code points."""
+    out: list[str] = []
+    for ch in decoded_host:
+        cp = ord(ch)
+        if cp <= 0x20 or cp == 0x7F or ch in FORBIDDEN_DOMAIN_CHARS:
+            return None
+        if cp == 0xFFFD or (0xFDD0 <= cp <= 0xFDEF) or ((cp & 0xFFFF) in (0xFFFE, 0xFFFF)):
+            return None
+        if cp in UTS46_DISALLOWED_BIDI_CONTROLS:
+            return None
+        if _is_uts46_ignored(cp):
+            continue
+        if ch in IDNA_LABEL_DOTS:
+            out.append(".")
+            continue
+        if cp >= 0x80:
+            cat = unicodedata.category(ch)
+            if cat in ("Cc", "Co", "Cs", "Zl", "Zp", "Zs"):
+                return None
+            mapped = unicodedata.normalize("NFKC", ch)
+            if any(ord(c) <= 0x20 or ord(c) == 0x7F or c in FORBIDDEN_DOMAIN_CHARS for c in mapped):
+                return None
+            if "." in mapped:
+                return None
+            out.append(mapped)
+        else:
+            out.append(ch)
+    normalized = "".join(out)
+    return normalized if normalized else None
+
+
 def _validate_http_authority(
     parsed_parts: SplitResult,
     base_href: str,
@@ -868,9 +921,10 @@ def _validate_http_authority(
         decoded_host = unquote_to_bytes(raw_host).decode("utf-8")
     except UnicodeDecodeError as exc:
         return doc_url, False, AuditIssue(code="malformed_url", message=f"Malformed <base href> {base_href!r}: {exc}")
-    if not decoded_host or any(ord(ch) <= 0x20 or ord(ch) == 0x7F or ch in FORBIDDEN_DOMAIN_CHARS for ch in decoded_host):
+    normalized_host = _normalize_domain_host(decoded_host)
+    if normalized_host is None:
         return doc_url, False, AuditIssue(code="malformed_url", message=f"Malformed <base href> {base_href!r}: invalid host")
-    if not decoded_host.isascii():
+    if not normalized_host.isascii():
         return (
             doc_url,
             True,
@@ -878,11 +932,12 @@ def _validate_http_authority(
                 code="unvalidated_idn_base_host",
                 message=(
                     f"Cannot validate non-ASCII <base href> host {decoded_host!r} without browser UTS #46 "
-                    "non-transitional IDNA tables; verify host validity and relative URLs under this base manually"
+                    "non-transitional IDNA tables; dependent relative link checks under this base are incomplete"
+                    "—verify host validity and relative URLs in a browser before deploying"
                 ),
             ),
         )
-    ascii_host = decoded_host.lower()
+    ascii_host = normalized_host.lower()
     if _ends_in_a_number(ascii_host):
         ipv4_addr = _parse_whatwg_ipv4(ascii_host)
         if ipv4_addr is None:

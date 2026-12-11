@@ -1084,6 +1084,12 @@ class PreflightScriptTests(unittest.TestCase):
                 "https://0x/assets/",
                 "https://127.0.0.1./assets/",
                 "https://127.0.0.2/assets/",
+                "https://ｌｏｃａｌｈｏｓｔ/",
+                "https://ＬＯＣＡＬＨＯＳＴ。/",
+                "https://loc&#x200b;alhost/",
+                "https://localho\u017ft/",
+                "https://１２７。１/",
+                "https://127.\u00b2/",
             ):
                 (tab_auth / "index.html").write_text(
                     f'<!doctype html><base href="{local_dec_base}"><script src="app.js"></script>',
@@ -1102,6 +1108,13 @@ class PreflightScriptTests(unittest.TestCase):
                 "https://0x100000000/assets/",
                 "https://foo.123/assets/",
                 "https://1..2/assets/",
+                "https://%EF%BF%BD.example/",
+                "https://foo%C2%A0bar.example/",
+                "https://\uff0f/",
+                "https://\u200b/",
+                "https://a\u202eb.example/",
+                "https://２５６．１．１．１/",
+                "https://a\u2024b.example/",
             ):
                 (tab_auth / "index.html").write_text(
                     f'<!doctype html><base href="{bad_host_base}"><script src="app.js"></script>',
@@ -1109,7 +1122,9 @@ class PreflightScriptTests(unittest.TestCase):
                 )
                 bad_host_rep = preflight.audit_site(tab_auth)
                 self.assertFalse(bad_host_rep["ok"], bad_host_base)
-                self.assertIn("malformed_url", {e["code"] for e in bad_host_rep["errors"]}, bad_host_base)
+                bad_codes = {e["code"] for e in bad_host_rep["errors"]}
+                self.assertIn("malformed_url", bad_codes, bad_host_base)
+                self.assertIn("broken_local_reference", bad_codes, bad_host_base)
 
             for public_ipv4_or_domain_base in (
                 "https://93.184.216.34/assets/",
