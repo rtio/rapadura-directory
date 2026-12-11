@@ -886,6 +886,15 @@ def _normalize_domain_host(decoded_host: str) -> str | None:
     return normalized if normalized else None
 
 
+def _has_invalid_basic_ace_syntax(label: str) -> bool:
+    """O(N) RFC 3492 syntax checks that reject invalid `xn--` labels before codec budget caps."""
+    payload = label[4:]
+    if not payload or payload.endswith("-") or not payload.isascii():
+        return True
+    ext_part = payload.rpartition("-")[2]
+    return not all(("a" <= ch <= "z") or ("0" <= ch <= "9") for ch in ext_part)
+
+
 def _validate_ace_label(label: str) -> str:
     """Validate a lowercased `xn--` ACE label against RFC 3492 + core UTS #46 rules.
 
@@ -893,11 +902,11 @@ def _validate_ace_label(label: str) -> str:
     or "unvalidated" when structurally valid Punycode (or an over-limit label) still
     requires browser UTS #46 Bidi/Joiner/table validation.
     """
+    if _has_invalid_basic_ace_syntax(label):
+        return "invalid"
     if len(label) > MAX_PUNYCODE_LABEL_CHARS:
         return "unvalidated"
     payload = label[4:]
-    if not payload or payload.endswith("-"):
-        return "invalid"
     try:
         decoded = codecs.decode(payload.encode("ascii"), "punycode")
     except (UnicodeError, ValueError):
@@ -954,8 +963,9 @@ def _validate_http_authority(
             )
         return doc_url, True, None
 
+    raw_host_cased = hostport.partition(":")[0]
     try:
-        decoded_host = unquote_to_bytes(raw_host).decode("utf-8")
+        decoded_host = unquote_to_bytes(raw_host_cased).decode("utf-8")
     except UnicodeDecodeError as exc:
         return doc_url, False, AuditIssue(code="malformed_url", message=f"Malformed <base href> {base_href!r}: {exc}")
     normalized_host = _normalize_domain_host(decoded_host)
@@ -979,6 +989,12 @@ def _validate_http_authority(
             if not label:
                 continue
             if label.startswith("xn--"):
+                if _has_invalid_basic_ace_syntax(label):
+                    return (
+                        doc_url,
+                        False,
+                        AuditIssue(code="malformed_url", message=f"Malformed <base href> {base_href!r}: invalid Punycode host label"),
+                    )
                 if len(label) > MAX_PUNYCODE_LABEL_CHARS or punycode_work_chars + len(label) > MAX_PUNYCODE_HOST_CHARS:
                     has_unvalidated_ace = True
                     continue
