@@ -199,6 +199,7 @@ HTML_WHITESPACE_STRIP = " \t\n\f\r"
 URL_ASCII_TRIM = "".join(chr(c) for c in range(0x21))
 URL_TAB_NEWLINE_STRIP = str.maketrans("", "", "\t\r\n")
 FORBIDDEN_DOMAIN_CHARS = frozenset("#/:<>?@[\\]^|%")
+NON_BLOCKING_BASE_ISSUE_CODES = frozenset({"unvalidated_idn_base_host"})
 SRCSET_WIDTH_RE = re.compile(r"^[0-9]+w$")
 SRCSET_DENSITY_RE = re.compile(r"^(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?x$")
 SRCSET_HEIGHT_RE = re.compile(r"^[0-9]+h$")
@@ -762,6 +763,74 @@ class _PreparedDocumentBase:
     base_is_opaque: bool
 
 
+def _parse_ipv4_number(part: str) -> int | None:
+    """WHATWG URL §3.5.4 IPv4 number parser (returns int, or None on syntax error)."""
+    if not part:
+        return None
+    radix = 10
+    digits = part
+    if len(digits) >= 2 and digits[:2].lower() == "0x":
+        digits = digits[2:]
+        radix = 16
+        if not digits:
+            return 0
+    elif len(digits) >= 2 and digits[0] == "0":
+        digits = digits[1:]
+        radix = 8
+    if radix == 8:
+        if not all("0" <= ch <= "7" for ch in digits):
+            return None
+    elif radix == 10:
+        if not all("0" <= ch <= "9" for ch in digits):
+            return None
+    else:
+        if not all(ch in "0123456789abcdefABCDEF" for ch in digits):
+            return None
+    trimmed = digits.lstrip("0")
+    if not trimmed:
+        return 0
+    # Any valid 32-bit IPv4 value fits within 11 octal digits (0o37777777777 == 2**32 - 1).
+    if len(trimmed) > 11:
+        return 1 << 32
+    return int(trimmed, radix)
+
+
+def _ends_in_a_number(ascii_domain: str) -> bool:
+    """WHATWG URL §3.5.3 ends-in-a-number checker."""
+    parts = ascii_domain.split(".")
+    if parts[-1] == "":
+        if len(parts) == 1:
+            return False
+        parts.pop()
+    last = parts[-1]
+    if last and all("0" <= ch <= "9" for ch in last):
+        return True
+    return _parse_ipv4_number(last) is not None
+
+
+def _parse_whatwg_ipv4(ascii_domain: str) -> ipaddress.IPv4Address | None:
+    """WHATWG URL §3.5.5 IPv4 parser (assumes _ends_in_a_number(ascii_domain) is True)."""
+    parts = ascii_domain.split(".")
+    if parts[-1] == "" and len(parts) > 1:
+        parts.pop()
+    if len(parts) > 4:
+        return None
+    numbers: list[int] = []
+    for part in parts:
+        num = _parse_ipv4_number(part)
+        if num is None:
+            return None
+        numbers.append(num)
+    if any(n > 255 for n in numbers[:-1]):
+        return None
+    if numbers[-1] >= 256 ** (5 - len(numbers)):
+        return None
+    ipv4 = numbers.pop()
+    for counter, n in enumerate(numbers):
+        ipv4 += n * (256 ** (3 - counter))
+    return ipaddress.IPv4Address(ipv4)
+
+
 def _validate_http_authority(
     parsed_parts: SplitResult,
     base_href: str,
@@ -801,13 +870,30 @@ def _validate_http_authority(
         return doc_url, False, AuditIssue(code="malformed_url", message=f"Malformed <base href> {base_href!r}: {exc}")
     if not decoded_host or any(ord(ch) <= 0x20 or ord(ch) == 0x7F or ch in FORBIDDEN_DOMAIN_CHARS for ch in decoded_host):
         return doc_url, False, AuditIssue(code="malformed_url", message=f"Malformed <base href> {base_href!r}: invalid host")
-    try:
-        ascii_host = decoded_host.encode("idna").decode("ascii").lower()
-    except UnicodeError as exc:
-        return doc_url, False, AuditIssue(code="malformed_url", message=f"Malformed <base href> {base_href!r}: {exc}")
-    if not ascii_host or any(ord(ch) <= 0x20 or ord(ch) == 0x7F or ch in FORBIDDEN_DOMAIN_CHARS for ch in ascii_host):
-        return doc_url, False, AuditIssue(code="malformed_url", message=f"Malformed <base href> {base_href!r}: invalid host")
-    if ascii_host in LOCALHOST_HOSTS or ascii_host.rstrip(".") == "localhost":
+    if not decoded_host.isascii():
+        return (
+            doc_url,
+            True,
+            AuditIssue(
+                code="unvalidated_idn_base_host",
+                message=(
+                    f"Cannot validate non-ASCII <base href> host {decoded_host!r} without browser UTS #46 "
+                    "non-transitional IDNA tables; verify host validity and relative URLs under this base manually"
+                ),
+            ),
+        )
+    ascii_host = decoded_host.lower()
+    if _ends_in_a_number(ascii_host):
+        ipv4_addr = _parse_whatwg_ipv4(ascii_host)
+        if ipv4_addr is None:
+            return doc_url, False, AuditIssue(code="malformed_url", message=f"Malformed <base href> {base_href!r}: invalid IPv4 host")
+        if ipv4_addr.is_loopback or ipv4_addr.is_unspecified:
+            return doc_url, True, AuditIssue(
+                code="localhost_reference",
+                message=f"<base href> points to local host ({base_href!r}), which will fail in production",
+            )
+        return doc_url, True, None
+    if ascii_host in LOCALHOST_HOSTS or ascii_host == "localhost.":
         return doc_url, True, AuditIssue(
             code="localhost_reference",
             message=f"<base href> points to local host ({base_href!r}), which will fail in production",
@@ -1543,7 +1629,10 @@ def audit_site(
         if base_issue is not None:
             base_issue.path = display_html_rel
             base_issue.line = parser.base_line
-            errors.append(base_issue)
+            if base_issue.code in NON_BLOCKING_BASE_ISSUE_CODES:
+                warnings.append(base_issue)
+            else:
+                errors.append(base_issue)
         for item in parser.refs:
             status, issue = _normalize_candidate_paths(
                 item.value,
@@ -1679,7 +1768,7 @@ def _format_human(report: dict[str, object]) -> str:
     if warnings:
         lines.append(f"\nWarnings ({len(warnings)}):")
         for warn in warnings:
-            loc = f"{warn['path']} " if warn.get("path") else ""
+            loc = f"{warn['path']}:{warn['line']} " if warn.get("path") and warn.get("line") else (f"{warn['path']} " if warn.get("path") else "")
             lines.append(f"  - [{warn['code']}] {loc}{warn['message']}")
     return "\n".join(lines)
 

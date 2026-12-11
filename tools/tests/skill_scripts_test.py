@@ -1049,18 +1049,41 @@ class PreflightScriptTests(unittest.TestCase):
             for valid_tab_base in (
                 "ht&#9;tp:cdn.example.test/assets/",
                 "https://&#9;/cdn.example.test/assets/",
-                "https://caf%C3%A9.example/assets/",
             ):
                 (tab_auth / "index.html").write_text(
                     f'<!doctype html><base href="{valid_tab_base}"><script src="app.js"></script>',
                     encoding="utf-8",
                 )
-                self.assertTrue(preflight.audit_site(tab_auth)["ok"], valid_tab_base)
+                valid_tab_rep = preflight.audit_site(tab_auth)
+                self.assertTrue(valid_tab_rep["ok"], valid_tab_base)
+                self.assertEqual({w["code"] for w in valid_tab_rep["warnings"]}, {"missing_404_page"}, valid_tab_base)
+
+            for idn_base in (
+                f"https://{'ß' * 32}.example/assets/",
+                "https://caf%C3%A9.example/assets/",
+                "https://a\u200db.example/assets/",
+            ):
+                (tab_auth / "index.html").write_text(
+                    f'<!doctype html><base href="{idn_base}"><script src="app.js"></script>',
+                    encoding="utf-8",
+                )
+                idn_rep = preflight.audit_site(tab_auth)
+                self.assertTrue(idn_rep["ok"], idn_base)
+                self.assertEqual(idn_rep["errors"], [], idn_base)
+                self.assertIn("unvalidated_idn_base_host", {w["code"] for w in idn_rep["warnings"]}, idn_base)
 
             for local_dec_base in (
                 "ht&#9;tp:localhost/assets/",
                 "https:///%6cocalhost/assets/",
                 "https://%3127.0.0.1/assets/",
+                "https://127.1/assets/",
+                "https://0x7f.1/assets/",
+                "https://0177.0.0.1/assets/",
+                "https://2130706433/assets/",
+                "https://0/assets/",
+                "https://0x/assets/",
+                "https://127.0.0.1./assets/",
+                "https://127.0.0.2/assets/",
             ):
                 (tab_auth / "index.html").write_text(
                     f'<!doctype html><base href="{local_dec_base}"><script src="app.js"></script>',
@@ -1070,7 +1093,16 @@ class PreflightScriptTests(unittest.TestCase):
                 self.assertFalse(local_dec_rep["ok"], local_dec_base)
                 self.assertIn("localhost_reference", {e["code"] for e in local_dec_rep["errors"]}, local_dec_base)
 
-            for bad_host_base in ("https://%2F/assets/", "https://caf%FF.example/assets/"):
+            for bad_host_base in (
+                "https://%2F/assets/",
+                "https://caf%FF.example/assets/",
+                "https://256.1.1.1/assets/",
+                "https://1.2.3.4.5/assets/",
+                "https://1.2.3.08/assets/",
+                "https://0x100000000/assets/",
+                "https://foo.123/assets/",
+                "https://1..2/assets/",
+            ):
                 (tab_auth / "index.html").write_text(
                     f'<!doctype html><base href="{bad_host_base}"><script src="app.js"></script>',
                     encoding="utf-8",
@@ -1078,6 +1110,19 @@ class PreflightScriptTests(unittest.TestCase):
                 bad_host_rep = preflight.audit_site(tab_auth)
                 self.assertFalse(bad_host_rep["ok"], bad_host_base)
                 self.assertIn("malformed_url", {e["code"] for e in bad_host_rep["errors"]}, bad_host_base)
+
+            for public_ipv4_or_domain_base in (
+                "https://93.184.216.34/assets/",
+                "https://1.2.3.0x10/assets/",
+                "https://127.0.0.1.example/assets/",
+            ):
+                (tab_auth / "index.html").write_text(
+                    f'<!doctype html><base href="{public_ipv4_or_domain_base}"><script src="app.js"></script>',
+                    encoding="utf-8",
+                )
+                ok_num_rep = preflight.audit_site(tab_auth)
+                self.assertTrue(ok_num_rep["ok"], public_ipv4_or_domain_base)
+                self.assertEqual({w["code"] for w in ok_num_rep["warnings"]}, {"missing_404_page"}, public_ipv4_or_domain_base)
 
 
 class RedirectsAndLiveTests(unittest.TestCase):
