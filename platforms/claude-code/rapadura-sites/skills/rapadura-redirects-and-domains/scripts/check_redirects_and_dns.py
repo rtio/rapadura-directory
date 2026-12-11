@@ -24,6 +24,8 @@ from urllib.parse import quote, urljoin, urlsplit, urlunsplit
 
 DEFAULT_TIMEOUT_SECONDS = 10.0
 MAX_REDIRECT_HOPS = 5
+DIG_STATUS_RE = re.compile(r"status:\s*([A-Z]+)")
+DIG_TXT_ANSWER_RE = re.compile(r"^\S+\s+\d+\s+(?:IN\s+)?TXT\s+(.+)$", re.IGNORECASE)
 
 STATIC_ASSET_EXTENSIONS = {
     ".css",
@@ -269,6 +271,19 @@ def validate_redirects_file(redirects_path: Path, site_dir: Path | None = None) 
             )
             continue
 
+        if target.startswith("//"):
+            res.errors.append(
+                Issue(
+                    code="invalid_redirect_target",
+                    line=lineno,
+                    message=(
+                        f"Protocol-relative redirect target {target!r} is unsupported; "
+                        "use a local '/path' or explicit 'https://...' URL"
+                    ),
+                )
+            )
+            continue
+
         try:
             parsed_target = urlsplit(target)
         except ValueError as exc:
@@ -304,13 +319,14 @@ def validate_redirects_file(redirects_path: Path, site_dir: Path | None = None) 
         status_code = int(status_str)
         res.rules.append(RedirectRule(line=lineno, source=source, target=target, status=status_code))
 
-        if target.startswith("/") and parsed_target.path == source:
+        is_local_target = target.startswith("/") and not parsed_target.netloc
+        if is_local_target and parsed_target.path == source:
             res.errors.append(
                 Issue(code="redirect_self_loop", line=lineno, message=f"Self-redirect detected for {source!r}")
             )
             continue
 
-        if target.startswith("/"):
+        if is_local_target:
             local_edges[source] = (parsed_target.path, lineno)
 
     checked: set[str] = set()
@@ -382,8 +398,7 @@ def _single_probe(opener: urllib.request.OpenerDirector, url: str, timeout: floa
         try:
             with opener.open(req, timeout=timeout) as resp:
                 headers = {k.lower(): v for k, v in resp.headers.items()}
-                body = resp.read(2048) if method == "GET" else b""
-                return resp.status, headers, body
+                return resp.status, headers, b""
         except urllib.error.HTTPError as err:
             try:
                 if method == "HEAD" and err.code in (405, 501):
@@ -538,15 +553,23 @@ def _lookup_txt_records(record_name: str, timeout: float) -> tuple[list[str] | N
         tools_found = True
         try:
             proc = subprocess.run(
-                [dig_bin, "+short", "+time=3", "+tries=1", "TXT", record_name],
+                [dig_bin, "+noall", "+comments", "+answer", "+time=3", "+tries=1", "TXT", record_name],
                 capture_output=True,
                 text=True,
                 timeout=timeout,
                 check=False,
             )
             if proc.returncode == 0:
-                values = [_parse_txt_line(line) for line in proc.stdout.splitlines() if line.strip()]
-                return [v for v in values if v], None
+                status_match = DIG_STATUS_RE.search(proc.stdout)
+                if status_match is not None and status_match.group(1).upper() in ("NOERROR", "NXDOMAIN"):
+                    values: list[str] = []
+                    for line in proc.stdout.splitlines():
+                        ans = DIG_TXT_ANSWER_RE.match(line.strip())
+                        if ans:
+                            parsed = _parse_txt_line(ans.group(1))
+                            if parsed:
+                                values.append(parsed)
+                    return values, None
         except (subprocess.SubprocessError, OSError):
             pass
 
@@ -561,8 +584,13 @@ def _lookup_txt_records(record_name: str, timeout: float) -> tuple[list[str] | N
                 timeout=timeout,
                 check=False,
             )
-            if proc.returncode == 0:
-                values: list[str] = []
+            combined_out = (proc.stdout + "\n" + proc.stderr).upper()
+            has_query_error = any(
+                marker in combined_out
+                for marker in ("SERVFAIL", "REFUSED", "TIMED OUT", "NO SERVERS COULD BE REACHED")
+            )
+            if proc.returncode == 0 and not has_query_error:
+                values = []
                 for line in proc.stdout.splitlines():
                     if "text =" in line or "rapadura-verify=" in line:
                         _, _, rhs = line.partition("text =")

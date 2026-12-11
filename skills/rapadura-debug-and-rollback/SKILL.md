@@ -52,7 +52,7 @@ Use this workflow when a live Rapadura hotsite (`https://<slug>.rapadura.space`)
 4. **Preview, confirm, roll back, and re-verify live:**
    - Call `plan_change` for the candidate target version so the exact rollback plan is explicit.
    - Ask for **explicit user confirmation** naming the target site, current live version, and rollback version. Never roll back silently.
-   - Call `rollback_site` with a fresh `request_key`, poll `get_operation` to completion (`succeeded` without `held`), and re-run `verify_live_site.py` against all critical routes (reusing the same `--allow-origin` flag if the live URL intentionally redirects to a custom domain) to prove the live site is healthy again:
+   - Call `rollback_site` with a fresh `request_key`, poll `get_operation` to completion (`succeeded` without `held`), and re-run `verify_live_site.py` against all critical routes (reusing the same `--allow-origin` flag if the live URL intentionally redirects to a custom domain) to verify live server responses:
 
    ```sh
    python3 '<skill-dir>/scripts/verify_live_site.py' \
@@ -60,3 +60,5 @@ Use this workflow when a live Rapadura hotsite (`https://<slug>.rapadura.space`)
      --routes / /about \
      --json
    ```
+
+   If `assets_skipped` is nonzero (`status: "incomplete"`), rerun with `--max-assets` set at least as high as `assets_total_discovered`, and require a passing report (`status: "pass"`) before calling the rollback verified. Note that a passing report confirms current server responses (unhashed assets cached before the rollback can still linger in returning visitors' browser caches for up to 1 week, so confirm in an affected browser session or version asset filenames for stale-asset incidents).

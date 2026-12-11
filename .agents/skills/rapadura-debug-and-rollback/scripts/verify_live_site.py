@@ -4,10 +4,12 @@
 from __future__ import annotations
 
 import argparse
+from dataclasses import dataclass
 import hashlib
 import http.client
 from html.parser import HTMLParser
 import json
+import re
 import sys
 import urllib.error
 import urllib.request
@@ -16,7 +18,14 @@ from urllib.parse import quote, urljoin, urlsplit, urlunsplit
 DEFAULT_TIMEOUT_SECONDS = 10.0
 DEFAULT_MAX_ASSETS = 40
 MAX_REDIRECT_HOPS = 10
+ROUTE_STREAM_CHUNK_BYTES = 64 * 1024
+MAX_HTML_INSPECT_BYTES = 5 * 1024 * 1024
 DEFAULT_PORTS = {"http": 80, "https": 443}
+HTML_ASCII_WHITESPACE = frozenset(" \t\n\f\r")
+HTML_WHITESPACE_STRIP = " \t\n\f\r"
+SRCSET_WIDTH_RE = re.compile(r"^[0-9]+w$")
+SRCSET_DENSITY_RE = re.compile(r"^(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?x$")
+SRCSET_HEIGHT_RE = re.compile(r"^[0-9]+h$")
 
 NON_HTML_EXTENSION_KINDS: dict[str, str] = {
     ".css": "css",
@@ -42,24 +51,67 @@ NON_HTML_EXTENSION_KINDS: dict[str, str] = {
 NON_HTML_ASSET_KINDS = {"script", "stylesheet", "image", "icon", "manifest", "media"}
 
 
+def _split_ascii_whitespace(text: str) -> list[str]:
+    tokens: list[str] = []
+    start: int | None = None
+    for idx, ch in enumerate(text):
+        if ch in HTML_ASCII_WHITESPACE:
+            if start is not None:
+                tokens.append(text[start:idx])
+                start = None
+        elif start is None:
+            start = idx
+    if start is not None:
+        tokens.append(text[start:])
+    return tokens
+
+
+def _srcset_descriptors_valid(descriptor_str: str) -> bool:
+    tokens = _split_ascii_whitespace(descriptor_str)
+    if not tokens:
+        return True
+    has_w = False
+    has_x = False
+    has_h = False
+    for tok in tokens:
+        if SRCSET_WIDTH_RE.match(tok) and int(tok[:-1]) > 0:
+            if has_w or has_x:
+                return False
+            has_w = True
+        elif SRCSET_DENSITY_RE.match(tok) and float(tok[:-1]) > 0:
+            if has_w or has_x or has_h:
+                return False
+            has_x = True
+        elif SRCSET_HEIGHT_RE.match(tok) and int(tok[:-1]) > 0:
+            if has_h or has_x:
+                return False
+            has_h = True
+        else:
+            return False
+    if has_h and not has_w:
+        return False
+    return True
+
+
 def _parse_srcset(srcset_value: str) -> list[str]:
-    """Parse WHATWG srcset attribute values without splitting internal URL commas."""
+    """Parse WHATWG srcset attribute values respecting ASCII whitespace, commas, and descriptors."""
     urls: list[str] = []
     n = len(srcset_value)
     idx = 0
     while idx < n:
-        while idx < n and (srcset_value[idx].isspace() or srcset_value[idx] == ","):
+        while idx < n and (srcset_value[idx] in HTML_ASCII_WHITESPACE or srcset_value[idx] == ","):
             idx += 1
         if idx >= n:
             break
         url_start = idx
-        while idx < n and not srcset_value[idx].isspace():
+        while idx < n and srcset_value[idx] not in HTML_ASCII_WHITESPACE:
             idx += 1
         url_token = srcset_value[url_start:idx]
+        descriptor_str = ""
         if url_token.endswith(","):
             url_token = url_token.rstrip(",")
         else:
-            # Consume optional descriptors up to the next top-level comma (respecting parentheses).
+            desc_start = idx
             paren_depth = 0
             while idx < n:
                 ch = srcset_value[idx]
@@ -68,10 +120,17 @@ def _parse_srcset(srcset_value: str) -> list[str]:
                 elif ch == ")" and paren_depth > 0:
                     paren_depth -= 1
                 elif ch == "," and paren_depth == 0:
+                    descriptor_str = srcset_value[desc_start:idx]
                     idx += 1
                     break
                 idx += 1
-        if url_token and not url_token.lower().startswith("data:"):
+            else:
+                descriptor_str = srcset_value[desc_start:]
+        if (
+            url_token
+            and not url_token.lower().startswith("data:")
+            and _srcset_descriptors_valid(descriptor_str)
+        ):
             urls.append(url_token)
     return urls
 
@@ -111,14 +170,14 @@ class _HtmlInspector(HTMLParser):
             src = attr_map.get("src", "").strip()
             if src:
                 self.assets.append((src, "image"))
-            srcset = attr_map.get("srcset", "").strip()
+            srcset = attr_map.get("srcset", "").strip(HTML_WHITESPACE_STRIP)
             for candidate in _parse_srcset(srcset) if srcset else []:
                 self.assets.append((candidate, "image"))
         elif t == "source":
             src = attr_map.get("src", "").strip()
             if src:
                 self.assets.append((src, "media"))
-            srcset = attr_map.get("srcset", "").strip()
+            srcset = attr_map.get("srcset", "").strip(HTML_WHITESPACE_STRIP)
             for candidate in _parse_srcset(srcset) if srcset else []:
                 self.assets.append((candidate, "image"))
         elif t == "audio":
@@ -152,6 +211,25 @@ class _CrossOriginRedirectError(Exception):
         self.status = status
         self.target_url = target_url
         self.target_origin = target_origin
+
+
+class _RedirectLimitError(Exception):
+    def __init__(self, code: str, status: int, target_url: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.status = status
+        self.target_url = target_url
+
+
+@dataclass
+class _FetchResult:
+    status: int
+    final_url: str
+    headers: dict[str, str]
+    sha256: str
+    num_bytes: int
+    html_body: bytes
+    html_truncated: bool
 
 
 class _RawRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -214,12 +292,45 @@ def _normalize_base_url(raw: str) -> str:
     return f"{origin}{parts.path.rstrip('/')}"
 
 
-def _encode_request_url(url: str) -> str:
+def _encode_request_url(url: str, *, encoding: str = "utf-8") -> str:
     parts = urlsplit(url)
-    path = quote(parts.path, safe="/:@!$&'()*+,;=-._~%")
-    query = quote(parts.query, safe="/?:@!$&'()*+,;=-._~%")
+    path = quote(parts.path, safe="/:@!$&'()*+,;=-._~%", encoding=encoding)
+    query = quote(parts.query, safe="/?:@!$&'()*+,;=-._~%", encoding=encoding)
     netloc = _encode_netloc(parts.netloc) if parts.netloc else ""
     return urlunsplit((parts.scheme, netloc, path, query, ""))
+
+
+def _read_response_stream(fp, content_type: str, *, capture_html: bool) -> tuple[str, int, bytes, bool]:
+    digest = hashlib.sha256()
+    total_bytes = 0
+    html_chunks: list[bytes] = []
+    html_bytes = 0
+    html_truncated = False
+    is_html: bool | None = None
+
+    while True:
+        chunk = fp.read(ROUTE_STREAM_CHUNK_BYTES)
+        if not chunk:
+            break
+        digest.update(chunk)
+        total_bytes += len(chunk)
+        if is_html is None:
+            is_html = capture_html and (
+                "html" in content_type.lower()
+                or chunk.lstrip()[:64].lower().startswith((b"<!doctype", b"<html"))
+            )
+        if is_html:
+            if html_bytes < MAX_HTML_INSPECT_BYTES:
+                remaining = MAX_HTML_INSPECT_BYTES - html_bytes
+                take = chunk[:remaining]
+                html_chunks.append(take)
+                html_bytes += len(take)
+                if len(take) < len(chunk):
+                    html_truncated = True
+            else:
+                html_truncated = True
+
+    return digest.hexdigest()[:12], total_bytes, b"".join(html_chunks), html_truncated
 
 
 def _fetch(
@@ -229,7 +340,7 @@ def _fetch(
     timeout: float = DEFAULT_TIMEOUT_SECONDS,
     read_body: bool = True,
     permitted_origins: set[str] | None = None,
-) -> tuple[int, str, dict[str, str], bytes]:
+) -> _FetchResult:
     curr_url = _encode_request_url(url)
     curr_method = method
     opener = urllib.request.build_opener(_RawRedirectHandler())
@@ -244,35 +355,69 @@ def _fetch(
                 headers = {k.lower(): v for k, v in resp.headers.items()}
                 loc = headers.get("location", "").strip()
                 is_redirect = status in (301, 302, 303, 307, 308) and bool(loc)
-                body = resp.read() if (read_body and curr_method == "GET" and not is_redirect) else b""
+                if read_body and curr_method == "GET" and not is_redirect:
+                    sha, num_bytes, html_body, html_truncated = _read_response_stream(
+                        resp,
+                        headers.get("content-type", ""),
+                        capture_html=(200 <= status < 300),
+                    )
+                else:
+                    sha, num_bytes, html_body, html_truncated = "", 0, b"", False
         except urllib.error.HTTPError as err:
             try:
                 status = err.code
                 headers = {k.lower(): v for k, v in err.headers.items()}
                 loc = headers.get("location", "").strip()
                 is_redirect = status in (301, 302, 303, 307, 308) and bool(loc)
-                body = err.read() if (read_body and curr_method == "GET" and not is_redirect) else b""
+                if read_body and curr_method == "GET" and not is_redirect:
+                    sha, num_bytes, html_body, html_truncated = _read_response_stream(
+                        err,
+                        headers.get("content-type", ""),
+                        capture_html=False,
+                    )
+                else:
+                    sha, num_bytes, html_body, html_truncated = "", 0, b"", False
             finally:
                 err.close()
 
         if status in (301, 302, 303, 307, 308) and loc:
-            if hop >= MAX_REDIRECT_HOPS:
-                raise urllib.error.URLError(f"Too many redirects (> {MAX_REDIRECT_HOPS}) starting from {url}")
             next_url = urljoin(curr_url, loc)
             next_origin = _origin_key(next_url)
-            encoded_next = _encode_request_url(next_url)
             if permitted_origins is not None and next_origin not in permitted_origins:
                 raise _CrossOriginRedirectError(status, next_url, next_origin)
+            if hop >= MAX_REDIRECT_HOPS:
+                raise _RedirectLimitError(
+                    "too_many_redirects",
+                    status,
+                    next_url,
+                    f"Too many redirects (> {MAX_REDIRECT_HOPS}) starting from {url}",
+                )
+            next_parts = urlsplit(next_url)
+            loc_encoding = "latin-1" if all(ord(ch) <= 0xFF for ch in (next_parts.path + next_parts.query)) else "utf-8"
+            encoded_next = _encode_request_url(next_url, encoding=loc_encoding)
             if encoded_next in seen_urls:
-                raise urllib.error.URLError(f"Redirect loop detected involving {encoded_next}")
+                raise _RedirectLimitError(
+                    "redirect_loop",
+                    status,
+                    encoded_next,
+                    f"Redirect loop detected involving {encoded_next}",
+                )
             if status == 303 and curr_method not in ("GET", "HEAD"):
                 curr_method = "GET"
             curr_url = encoded_next
             continue
 
-        return status, curr_url, headers, body
+        return _FetchResult(
+            status=status,
+            final_url=curr_url,
+            headers=headers,
+            sha256=sha,
+            num_bytes=num_bytes,
+            html_body=html_body,
+            html_truncated=html_truncated,
+        )
 
-    raise urllib.error.URLError(f"Too many redirects starting from {url}")
+    raise _RedirectLimitError("too_many_redirects", 302, curr_url, f"Too many redirects starting from {url}")
 
 
 def _probe_asset(
@@ -282,15 +427,15 @@ def _probe_asset(
     permitted_origins: set[str] | None = None,
 ) -> tuple[int, str, str, str]:
     try:
-        status, final_url, headers, _ = _fetch(
+        res = _fetch(
             url,
             method="HEAD",
             timeout=timeout,
             read_body=False,
             permitted_origins=permitted_origins,
         )
-        if status in (405, 501):
-            status, final_url, headers, _ = _fetch(
+        if res.status in (405, 501):
+            res = _fetch(
                 url,
                 method="GET",
                 timeout=timeout,
@@ -299,7 +444,7 @@ def _probe_asset(
             )
     except (urllib.error.URLError, http.client.HTTPException, OSError) as exc:
         raise RuntimeError(str(exc)) from exc
-    return status, final_url, headers.get("content-type", ""), headers.get("cache-control", "")
+    return res.status, res.final_url, res.headers.get("content-type", ""), res.headers.get("cache-control", "")
 
 
 def _asset_mime_ok(asset_url: str, content_type: str, kind: str = "") -> bool:
@@ -341,16 +486,24 @@ def inspect_site_url(
     fatal_transport_error: str | None = None
 
     route_policy = permitted_origins if enforce_same_origin else None
+    truncated_routes: list[str] = []
     for route in ordered_routes:
         target_url = normalized + route
         try:
-            status, final_url, headers, body = _fetch(
+            fetch_res = _fetch(
                 target_url,
                 method="GET",
                 timeout=timeout,
                 read_body=True,
                 permitted_origins=route_policy,
             )
+            status = fetch_res.status
+            final_url = fetch_res.final_url
+            headers = fetch_res.headers
+            sha = fetch_res.sha256
+            num_bytes = fetch_res.num_bytes
+            html_body = fetch_res.html_body
+            html_truncated = fetch_res.html_truncated
             final_origin = _origin_key(final_url)
         except _CrossOriginRedirectError as exc:
             msg = f"{target_url} redirected cross-origin to {exc.target_origin}; cannot verify redirected content as {origin}"
@@ -377,6 +530,30 @@ def inspect_site_url(
                 }
             )
             continue
+        except _RedirectLimitError as exc:
+            msg = str(exc)
+            errors.append(
+                {
+                    "code": exc.code,
+                    "route": route,
+                    "url": target_url,
+                    "final_url": exc.target_url,
+                    "status": exc.status,
+                    "message": msg,
+                }
+            )
+            route_results.append(
+                {
+                    "route": route,
+                    "url": target_url,
+                    "final_url": exc.target_url,
+                    "status": exc.status,
+                    "ok": False,
+                    "comparable": True,
+                    "error": msg,
+                }
+            )
+            continue
         except (urllib.error.URLError, http.client.HTTPException, OSError) as exc:
             err_code = "incomplete_response" if isinstance(exc, http.client.HTTPException) else "network_error"
             fatal_transport_error = f"{target_url}: {exc}"
@@ -395,17 +572,21 @@ def inspect_site_url(
 
         ctype = headers.get("content-type", "")
         cache_ctl = headers.get("cache-control", "")
-        sha = hashlib.sha256(body).hexdigest()[:12]
         title = ""
-        if "html" in ctype.lower() or body.lstrip()[:64].lower().startswith((b"<!doctype", b"<html")):
+        if html_truncated:
+            truncated_routes.append(route)
+        if html_body:
             parser = _HtmlInspector()
-            parser.feed(body.decode("utf-8", errors="replace"))
+            parser.feed(html_body.decode("utf-8", errors="replace"))
             parser.close()
             title = parser.title
             doc_base = final_url
             if parser.base_href:
                 try:
-                    doc_base = urljoin(final_url, parser.base_href)
+                    candidate_base = urljoin(final_url, parser.base_href)
+                    cb_parts = urlsplit(candidate_base)
+                    if cb_parts.scheme.lower() in ("http", "https") and cb_parts.netloc:
+                        doc_base = candidate_base
                 except ValueError as exc:
                     errors.append(
                         {
@@ -424,6 +605,7 @@ def inspect_site_url(
                     if a_parts.scheme.lower() not in ("http", "https"):
                         continue
                     asset_origin = _origin_key_from_parts(a_parts)
+                    encoded_asset_url = _encode_request_url(abs_asset)
                 except ValueError as exc:
                     errors.append(
                         {
@@ -436,8 +618,10 @@ def inspect_site_url(
                     continue
                 if asset_origin != final_origin:
                     continue
-                if abs_asset not in seen_assets:
-                    seen_assets.add(abs_asset)
+                req_parts = urlsplit(encoded_asset_url)
+                canonical_key = f"{asset_origin}{req_parts.path or '/'}" + (f"?{req_parts.query}" if req_parts.query else "")
+                if canonical_key not in seen_assets:
+                    seen_assets.add(canonical_key)
                     discovered_assets.append((abs_asset, asset_kind))
 
         ok = 200 <= status < 300
@@ -459,9 +643,10 @@ def inspect_site_url(
                 "status": status,
                 "content_type": ctype,
                 "cache_control": cache_ctl,
-                "bytes": len(body),
+                "bytes": num_bytes,
                 "sha256": sha,
                 "title": title,
+                "html_truncated": html_truncated,
                 "ok": ok,
                 "comparable": True,
             }
@@ -502,6 +687,32 @@ def inspect_site_url(
                     "status": exc.status,
                     "ok": False,
                     "unverified_origin": True,
+                    "error": msg,
+                }
+            )
+            continue
+        except _RedirectLimitError as exc:
+            msg = str(exc)
+            errors.append(
+                {
+                    "code": exc.code,
+                    "asset": rel_asset,
+                    "kind": asset_kind,
+                    "url": asset_url,
+                    "final_url": exc.target_url,
+                    "status": exc.status,
+                    "message": msg,
+                }
+            )
+            asset_results.append(
+                {
+                    "path": rel_asset,
+                    "origin": asset_origin,
+                    "kind": asset_kind,
+                    "url": asset_url,
+                    "final_url": exc.target_url,
+                    "status": exc.status,
+                    "ok": False,
                     "error": msg,
                 }
             )
@@ -607,7 +818,12 @@ def inspect_site_url(
     unverified_routes = [str(r["route"]) for r in route_results if r.get("unverified_origin")]
     unverified_assets = [str(a["path"]) for a in asset_results if a.get("unverified_origin")]
     assets_skipped = max(0, len(discovered_assets) - len(asset_results))
-    coverage_complete = assets_skipped == 0 and not unverified_routes and not unverified_assets
+    coverage_complete = (
+        assets_skipped == 0
+        and not unverified_routes
+        and not unverified_assets
+        and not truncated_routes
+    )
     if errors:
         status_label = "fail"
         overall_ok = False
@@ -625,6 +841,7 @@ def inspect_site_url(
         "ok": overall_ok,
         "coverage_complete": coverage_complete,
         "assets_skipped": assets_skipped,
+        "truncated_routes": truncated_routes,
         "unverified_routes": unverified_routes,
         "unverified_assets": unverified_assets,
         "routes": route_results,
