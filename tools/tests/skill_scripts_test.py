@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import codecs
-from contextlib import redirect_stdout
+from contextlib import ExitStack, redirect_stdout
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import importlib.util
@@ -1124,32 +1124,55 @@ class PreflightScriptTests(unittest.TestCase):
             self.assertLess(len(mixed_preview), 200)
             self.assertIn("... (truncated, 63 chars)", mixed_preview)
 
-            (tab_auth / "index.html").write_text(
-                '<!doctype html><base href="https://ca&#xA7F1;e.example/assets/"><script src="app.js"></script>',
-                encoding="utf-8",
-            )
+            short_idn_html = '<!doctype html><base href="https://ca&#xA7F1;e.example/assets/"><script src="app.js"></script>'
+            (tab_auth / "index.html").write_text(short_idn_html, encoding="utf-8")
             short_idn_rep = preflight.audit_site(tab_auth)
             self.assertTrue(short_idn_rep["ok"])
             short_idn_warns = [w for w in short_idn_rep["warnings"] if w["code"] == "unvalidated_idn_base_host"]
             self.assertEqual(len(short_idn_warns), 1)
             self.assertIn("'ca\\ua7f1e.example'", short_idn_warns[0]["message"])
             self.assertNotIn("(truncated,", short_idn_warns[0]["message"])
-            proc = subprocess.run(
-                [
-                    sys.executable,
-                    str(ROOT / "skills" / "rapadura-deploy-site" / "scripts" / "preflight_static_site.py"),
-                    str(tab_auth),
-                ],
-                env={**os.environ, "PYTHONIOENCODING": "ascii"},
-                capture_output=True,
-                check=False,
-            )
-            self.assertEqual(proc.returncode, 0, proc.stderr)
-            self.assertEqual(proc.stderr, b"")
-            stdout_text = proc.stdout.decode("ascii")
-            self.assertIn("[unvalidated_idn_base_host]", stdout_text)
-            self.assertIn("index.html:1", stdout_text)
-            self.assertIn("'ca\\ua7f1e.example'", stdout_text)
+            with ExitStack() as stack:
+                ascii_site_dir: Path | None = tab_auth if str(tab_auth.resolve()).isascii() else None
+                if ascii_site_dir is None:
+                    candidates: list[str] = ["/tmp", "/var/tmp"]
+                    system_root = os.environ.get("SystemRoot")
+                    if system_root:
+                        candidates.append(os.path.join(system_root, "Temp"))
+                    candidates.append(str(ROOT))
+                    for cand in candidates:
+                        try:
+                            resolved_cand = Path(cand).resolve()
+                            if not resolved_cand.is_dir() or not str(resolved_cand).isascii():
+                                continue
+                            ascii_tmp = stack.enter_context(
+                                tempfile.TemporaryDirectory(prefix="rapadura_ascii_", dir=str(resolved_cand))
+                            )
+                        except OSError:
+                            continue
+                        cand_path = Path(ascii_tmp)
+                        if str(cand_path.resolve()).isascii():
+                            (cand_path / "index.html").write_text(short_idn_html, encoding="utf-8")
+                            ascii_site_dir = cand_path
+                            break
+                if ascii_site_dir is None:
+                    self.fail("Could not create an ASCII-resolvable fixture directory for ASCII stdout CLI test")
+                proc = subprocess.run(
+                    [
+                        sys.executable,
+                        str(ROOT / "skills" / "rapadura-deploy-site" / "scripts" / "preflight_static_site.py"),
+                        str(ascii_site_dir),
+                    ],
+                    env={**os.environ, "PYTHONIOENCODING": "ascii"},
+                    capture_output=True,
+                    check=False,
+                )
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertEqual(proc.stderr, b"")
+                stdout_text = proc.stdout.decode("ascii")
+                self.assertIn("[unvalidated_idn_base_host]", stdout_text)
+                self.assertIn("index.html:1", stdout_text)
+                self.assertIn("'ca\\ua7f1e.example'", stdout_text)
 
             for local_dec_base in (
                 "ht&#9;tp:localhost/assets/",
