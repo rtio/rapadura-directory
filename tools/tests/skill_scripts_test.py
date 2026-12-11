@@ -1013,16 +1013,23 @@ class PreflightScriptTests(unittest.TestCase):
             self.assertFalse(trap_rep["ok"])
             self.assertIn("localhost_reference", {e["code"] for e in trap_rep["errors"]})
 
-            # 3. Single leading backslash (\assets/ and https:\assets/) remains local root-relative.
+            # 3. Single leading backslash (\assets/ and https:\assets/) on a nested page resolves to root assets/.
             single_slash = root / "single_slash"
             (single_slash / "assets").mkdir(parents=True)
-            (single_slash / "assets" / "app.js").write_text("console.log(1);", encoding="utf-8")
+            (single_slash / "docs").mkdir(parents=True)
+            (single_slash / "index.html").write_text("<h1>Root</h1>", encoding="utf-8")
+            nested_page = single_slash / "docs" / "page.html"
             for rel_base in (r"\assets/", r"https:\assets/"):
-                (single_slash / "index.html").write_text(
+                (single_slash / "assets" / "app.js").write_text("console.log(1);", encoding="utf-8")
+                nested_page.write_text(
                     f'<!doctype html><base href="{rel_base}"><script src="app.js"></script>',
                     encoding="utf-8",
                 )
                 self.assertTrue(preflight.audit_site(single_slash)["ok"], rel_base)
+                (single_slash / "assets" / "app.js").unlink()
+                missing_rep = preflight.audit_site(single_slash)
+                self.assertFalse(missing_rep["ok"], rel_base)
+                self.assertIn("broken_local_reference", {e["code"] for e in missing_rep["errors"]}, rel_base)
 
             # 4. Empty-host authority prefixes fail as malformed_url.
             empty_auth = root / "empty_auth"
@@ -1036,8 +1043,57 @@ class PreflightScriptTests(unittest.TestCase):
                 self.assertFalse(bad_rep["ok"], bad_base)
                 self.assertIn("malformed_url", {e["code"] for e in bad_rep["errors"]}, bad_base)
 
+            # 5. Tabs/newlines in scheme & slash runs are stripped and decoded hostnames are validated.
+            tab_auth = root / "tab_auth"
+            tab_auth.mkdir()
+            for valid_tab_base in (
+                "ht&#9;tp:cdn.example.test/assets/",
+                "https://&#9;/cdn.example.test/assets/",
+                "https://caf%C3%A9.example/assets/",
+            ):
+                (tab_auth / "index.html").write_text(
+                    f'<!doctype html><base href="{valid_tab_base}"><script src="app.js"></script>',
+                    encoding="utf-8",
+                )
+                self.assertTrue(preflight.audit_site(tab_auth)["ok"], valid_tab_base)
+
+            for local_dec_base in (
+                "ht&#9;tp:localhost/assets/",
+                "https:///%6cocalhost/assets/",
+                "https://%3127.0.0.1/assets/",
+            ):
+                (tab_auth / "index.html").write_text(
+                    f'<!doctype html><base href="{local_dec_base}"><script src="app.js"></script>',
+                    encoding="utf-8",
+                )
+                local_dec_rep = preflight.audit_site(tab_auth)
+                self.assertFalse(local_dec_rep["ok"], local_dec_base)
+                self.assertIn("localhost_reference", {e["code"] for e in local_dec_rep["errors"]}, local_dec_base)
+
+            for bad_host_base in ("https://%2F/assets/", "https://caf%FF.example/assets/"):
+                (tab_auth / "index.html").write_text(
+                    f'<!doctype html><base href="{bad_host_base}"><script src="app.js"></script>',
+                    encoding="utf-8",
+                )
+                bad_host_rep = preflight.audit_site(tab_auth)
+                self.assertFalse(bad_host_rep["ok"], bad_host_base)
+                self.assertIn("malformed_url", {e["code"] for e in bad_host_rep["errors"]}, bad_host_base)
+
 
 class RedirectsAndLiveTests(unittest.TestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        for var in ("no_proxy", "NO_PROXY"):
+            prev = os.environ.get(var)
+            if prev is None:
+                self.addCleanup(os.environ.pop, var, None)
+            else:
+                self.addCleanup(os.environ.__setitem__, var, prev)
+            existing = [part.strip() for part in (prev or "").split(",") if part.strip()]
+            for host in ("127.0.0.1", "localhost", "::1"):
+                if host not in existing:
+                    existing.append(host)
+            os.environ[var] = ",".join(existing)
     def test_redirects_validation_and_live_probing(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             site = Path(tmp)
@@ -2378,8 +2434,12 @@ class RedirectsAndLiveTests(unittest.TestCase):
             self.assertEqual(verify_live.compare_sites(lb_rep, cb_rep)["verdict"], "candidate_healthier")
 
         # 2. Chunked framing requires final CRLF after 0-chunk and rejects Transfer-Encoding on HTTP/1.0.
+        root_body = b"<h1>H</h1>"
         responses = {
-            "/": b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 9\r\n\r\n<h1>H</h1>",
+            "/": (
+                f"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {len(root_body)}\r\n\r\n".encode("ascii")
+                + root_body
+            ),
             "/missing-crlf-ows": (
                 b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked \r\n\r\n"
                 b"5\r\nhello\r\n0\r\n"
@@ -2432,15 +2492,19 @@ class RedirectsAndLiveTests(unittest.TestCase):
         srv_thread.start()
         try:
             raw_base = f"http://127.0.0.1:{raw_port}"
-            for trunc_route in ("/missing-crlf-ows", "/missing-crlf", "/http10-te"):
-                trunc_rep = verify_live.inspect_site_url(raw_base, [trunc_route], timeout=2.0)
-                self.assertTrue(trunc_rep["reachable"], trunc_route)
-                self.assertEqual([e["code"] for e in trunc_rep["errors"]], ["incomplete_response"], trunc_route)
-                self.assertEqual(trunc_rep["routes"][1]["status"], 200, trunc_route)
+            with mock.patch.dict(os.environ, {"http_proxy": "http://127.0.0.1:1"}):
+                for trunc_route in ("/missing-crlf-ows", "/missing-crlf", "/http10-te"):
+                    trunc_rep = verify_live.inspect_site_url(raw_base, [trunc_route], timeout=2.0)
+                    self.assertTrue(trunc_rep["reachable"], trunc_route)
+                    self.assertEqual([e["code"] for e in trunc_rep["errors"]], ["incomplete_response"], trunc_route)
+                    self.assertEqual(trunc_rep["routes"][1]["status"], 200, trunc_route)
 
-            ok_rep = verify_live.inspect_site_url(raw_base, ["/trailer-ok", "/http10-cl-ok"], timeout=2.0)
-            self.assertTrue(ok_rep["ok"], ok_rep)
-            self.assertEqual({r["route"]: r["bytes"] for r in ok_rep["routes"]}, {"/": 9, "/trailer-ok": 5, "/http10-cl-ok": 5})
+                ok_rep = verify_live.inspect_site_url(raw_base, ["/trailer-ok", "/http10-cl-ok"], timeout=2.0)
+                self.assertTrue(ok_rep["ok"], ok_rep)
+                self.assertEqual(
+                    {r["route"]: r["bytes"] for r in ok_rep["routes"]},
+                    {"/": len(root_body), "/trailer-ok": 5, "/http10-cl-ok": 5},
+                )
         finally:
             stop_evt.set()
             srv_thread.join(timeout=2)

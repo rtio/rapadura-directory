@@ -7,6 +7,7 @@ import argparse
 import codecs
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
+import ipaddress
 import json
 import math
 import os
@@ -16,7 +17,7 @@ import re
 import shlex
 import stat
 import sys
-from urllib.parse import SplitResult, quote, unquote, urljoin, urlsplit, urlunsplit
+from urllib.parse import SplitResult, quote, unquote, unquote_to_bytes, urljoin, urlsplit, urlunsplit
 
 MAX_FILES_DEFAULT = 20000
 MAX_FILE_MB_DEFAULT = 100
@@ -196,6 +197,8 @@ DOUBLE_DOT_SEGMENTS = {"..", ".%2e", "%2e.", "%2e%2e"}
 HTML_ASCII_WHITESPACE = frozenset(" \t\n\f\r")
 HTML_WHITESPACE_STRIP = " \t\n\f\r"
 URL_ASCII_TRIM = "".join(chr(c) for c in range(0x21))
+URL_TAB_NEWLINE_STRIP = str.maketrans("", "", "\t\r\n")
+FORBIDDEN_DOMAIN_CHARS = frozenset("#/:<>?@[\\]^|%")
 SRCSET_WIDTH_RE = re.compile(r"^[0-9]+w$")
 SRCSET_DENSITY_RE = re.compile(r"^(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?x$")
 SRCSET_HEIGHT_RE = re.compile(r"^[0-9]+h$")
@@ -766,12 +769,45 @@ def _validate_http_authority(
 ) -> tuple[str, bool, AuditIssue | None]:
     try:
         _ = parsed_parts.port
-        host = (parsed_parts.hostname or "").lower()
+        raw_host = parsed_parts.hostname or ""
     except ValueError as exc:
         return doc_url, False, AuditIssue(code="malformed_url", message=f"Malformed <base href> {base_href!r}: {exc}")
-    if not host or any(ch.isspace() for ch in host):
+    if not raw_host:
         return doc_url, False, AuditIssue(code="malformed_url", message=f"Malformed <base href> {base_href!r}: invalid host")
-    if host in LOCALHOST_HOSTS:
+    _, _, hostport = parsed_parts.netloc.rpartition("@")
+    if hostport.startswith("["):
+        if "%" in raw_host:
+            return doc_url, False, AuditIssue(code="malformed_url", message=f"Malformed <base href> {base_href!r}: invalid IPv6 zone identifier")
+        try:
+            addr = ipaddress.IPv6Address(raw_host)
+        except ValueError as exc:
+            return doc_url, False, AuditIssue(code="malformed_url", message=f"Malformed <base href> {base_href!r}: {exc}")
+        is_local = (
+            addr.compressed in LOCALHOST_HOSTS
+            or addr.is_loopback
+            or addr.is_unspecified
+            or (addr.ipv4_mapped is not None and (addr.ipv4_mapped.is_loopback or addr.ipv4_mapped.is_unspecified))
+        )
+        if is_local:
+            return doc_url, True, AuditIssue(
+                code="localhost_reference",
+                message=f"<base href> points to local host ({base_href!r}), which will fail in production",
+            )
+        return doc_url, True, None
+
+    try:
+        decoded_host = unquote_to_bytes(raw_host).decode("utf-8")
+    except UnicodeDecodeError as exc:
+        return doc_url, False, AuditIssue(code="malformed_url", message=f"Malformed <base href> {base_href!r}: {exc}")
+    if not decoded_host or any(ord(ch) <= 0x20 or ord(ch) == 0x7F or ch in FORBIDDEN_DOMAIN_CHARS for ch in decoded_host):
+        return doc_url, False, AuditIssue(code="malformed_url", message=f"Malformed <base href> {base_href!r}: invalid host")
+    try:
+        ascii_host = decoded_host.encode("idna").decode("ascii").lower()
+    except UnicodeError as exc:
+        return doc_url, False, AuditIssue(code="malformed_url", message=f"Malformed <base href> {base_href!r}: {exc}")
+    if not ascii_host or any(ord(ch) <= 0x20 or ord(ch) == 0x7F or ch in FORBIDDEN_DOMAIN_CHARS for ch in ascii_host):
+        return doc_url, False, AuditIssue(code="malformed_url", message=f"Malformed <base href> {base_href!r}: invalid host")
+    if ascii_host in LOCALHOST_HOSTS or ascii_host.rstrip(".") == "localhost":
         return doc_url, True, AuditIssue(
             code="localhost_reference",
             message=f"<base href> points to local host ({base_href!r}), which will fail in production",
@@ -780,7 +816,8 @@ def _validate_http_authority(
 
 
 def _normalize_special_scheme_base(raw_url: str) -> str:
-    """Normalize WHATWG special-scheme backslashes and surplus authority slashes before urlsplit()."""
+    """Normalize WHATWG special-scheme tabs/newlines, backslashes, and surplus authority slashes before urlsplit()."""
+    raw_url = raw_url.translate(URL_TAB_NEWLINE_STRIP)
     cut = len(raw_url)
     for sep in ("?", "#"):
         idx = raw_url.find(sep)
@@ -813,7 +850,7 @@ def _resolve_document_base(
     doc_dir = posixpath.dirname(html_rel)
     if base_href is None:
         return doc_url, False, None
-    trimmed = base_href.strip(URL_ASCII_TRIM)
+    trimmed = base_href.strip(URL_ASCII_TRIM).translate(URL_TAB_NEWLINE_STRIP)
     if not trimmed or "{{" in trimmed or "${" in trimmed:
         return doc_url, False, None
     if SPECIAL_SCHEME_PREFIX_RE.match(trimmed) or not URI_SCHEME_PREFIX_RE.match(trimmed):

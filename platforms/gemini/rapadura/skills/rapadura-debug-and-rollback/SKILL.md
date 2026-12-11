@@ -51,7 +51,7 @@ Use this workflow when a live Rapadura hotsite (`https://<slug>.rapadura.space`)
 
 4. **Preview, confirm, roll back, and re-verify live:**
    - Call `plan_change` for the candidate target version so the exact rollback plan is explicit.
-   - Ask for **explicit user confirmation** naming the target site, current live version, and rollback version. Never roll back silently.
+   - Ask for **explicit user confirmation** naming the target site, current live version, and rollback version before calling `rollback_site`. Also require explicit user confirmation naming the target site before taking any public site offline via `delete_site`; never roll back or soft-delete silently.
    - Call `rollback_site` with a fresh `request_key`, poll `get_operation` to completion (`succeeded` without `held`), and re-run `verify_live_site.py` against all critical routes (reusing the same `--allow-origin` flag if the live URL intentionally redirects to a custom domain) to verify live server responses:
 
    ```sh
