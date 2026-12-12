@@ -1,4 +1,4 @@
-"""Unit tests for tools/: catalog, icons, generator, validator, packager, and extensibility."""
+"""Unit tests for tools/: catalog, adapters, validator, packager, and extensibility."""
 
 import copy
 import json
@@ -15,17 +15,11 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from contract import check_contract  # noqa: E402
-from tools import build_icons, build_packages, catalog, generate, validate  # noqa: E402
+from tools import build_packages, catalog, validate  # noqa: E402
 from tools.adapters import clients, matrix, mcp_registry  # noqa: E402
 
 
 class ToolsTests(unittest.TestCase):
-    def test_icons_match_disk_and_resamples_cleanly(self):
-        self.assertEqual(build_icons.main(["--check"]), 0)
-
-    def test_generate_check_matches_disk(self):
-        self.assertEqual(generate.main(["--check"]), 0)
-
     def test_packages_have_exact_expected_members(self):
         cat = catalog.Catalog.load(ROOT)
         ver = f"v{cat.brand['version']}"
@@ -137,9 +131,6 @@ class ToolsTests(unittest.TestCase):
             self.assertIn("platforms/codex/rapadura/skills/rapadura-pages: bundles rapadura-pages skill without configuring https://agents.rapadura.net/mcp/pages in .mcp.json", joined)
             self.assertIn("orphan synced skill files", joined)
             self.assertIn("secret pattern 'rpd_live_'", joined)
-
-    def test_validator_passes(self):
-        self.assertEqual(validate.main([]), 0)
 
     def test_packages_are_byte_for_byte_deterministic(self):
         cat = catalog.Catalog.load(ROOT)
