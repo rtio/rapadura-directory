@@ -56,15 +56,15 @@ Reviewer credentials go into the portal only, never into this repository.
    git switch main && git pull --ff-only
    git tag v0.1.1 && git push origin v0.1.1
    ```
-4. **Watch `release.yml`.** It runs five jobs:
+4. **Watch `release.yml`.** It runs three jobs. After `verify`, Claude publication and the GitHub Release run independently.
 
    | Job | What it does | Refuses when |
    |---|---|---|
    | `verify` | Catalog/icon drift checks, schema validator, all unit tests, Claude plugin validation, multi-service live contract | The tag is not on `main`, or versions differ across `catalog/brand.json`, `chatgpt`, and `claude` |
    | `claude` | Fast-forwards `release` to the tag. The Claude directory picks it up. | `release` has commits the tag lacks: it never moves backwards or over a hand-made change |
-   | `github-release` | Creates the GitHub Release, with the icon and the Claude field map attached | |
-   | `chatgpt` | Builds `rapadura-chatgpt-vX.Y.Z.zip` strictly and attaches it | A placeholder is left in `listing.json` |
-   | `platform-packages` | Builds deterministic Gemini, Antigravity, Cursor, Copilot, and M365 Copilot archives + MCP Registry `server.*.json` and attaches them to the release | Drift or packaging errors |
+   | `github-release` | Creates the GitHub Release with both icons, the Claude field map and the compatibility matrix. Builds the strict ChatGPT ZIP and the deterministic platform archives in separate locations, then attaches them in parallel along with both MCP Registry manifests. | A placeholder is left in `listing.json`, a package fails to build, or an upload fails |
+
+   A package failure marks `github-release` as failed. The other package channel can still upload. Check which files reached the release before retrying. If the release exists, rerunning the job would try to create it again.
 
 5. **Finish ChatGPT by hand (owner action).** Download `rapadura-chatgpt-vX.Y.Z.zip` from the GitHub Release. At https://platform.openai.com/plugins choose the Rapadura plugin, then **Upload plugin to make changes** / **Upload new version**. Fix any findings the upload checks report, then **Submit for review**, and **Publish** once it is approved. Only one review can be open per plugin. (Changing the MCP URL of an existing OpenAI listing also requires OpenAI support.)
 6. **Check both Claude listings:**
