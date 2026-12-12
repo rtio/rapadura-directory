@@ -98,16 +98,13 @@ class CheckTests(unittest.TestCase):
             f"want a problem containing {fragment!r}, got {problems!r}",
         )
 
-    def test_healthy_gateway_has_no_problems(self):
-        self.assertEqual(self.problems_with(lambda routes: None), [])
-
     def test_trailing_slash_on_gateway_is_the_same_origin(self):
         problems = check_contract.check(GATEWAY + "/", "pages", fake_fetch(healthy_gateway()))
         self.assertEqual(problems, [])
 
     def test_anonymous_call_sends_no_credentials_and_lists_tools(self):
         fetch = fake_fetch(healthy_gateway())
-        check_contract.check(GATEWAY, "pages", fetch)
+        self.assertEqual(check_contract.check(GATEWAY, "pages", fetch), [])
         posts = [call for call in fetch.calls if call[0] == "POST"]
         self.assertEqual(len(posts), 1)
         self.assertEqual(posts[0][2]["method"], "tools/list")
