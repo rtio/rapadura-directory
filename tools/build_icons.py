@@ -12,6 +12,7 @@ import binascii
 import struct
 import sys
 import zlib
+from functools import lru_cache
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -92,31 +93,39 @@ def decode_rgb_png(data: bytes) -> tuple[int, int, list[bytes]]:
         raise ValueError("unexpected decompressed PNG size")
 
     rows: list[bytes] = []
-    prev = bytearray(stride)
+    zeroes = bytes(stride)
+    prev = zeroes
     for y in range(height):
         offset = y * (stride + 1)
         ftype = raw[offset]
         scan = raw[offset + 1 : offset + 1 + stride]
+        if ftype == 0:
+            prev = scan
+            rows.append(prev)
+            continue
+        if ftype == 2:
+            # PNG Up stores byte differences from the previous row. Flat
+            # areas of the icon encode as hundreds of identical rows.
+            if scan != zeroes:
+                prev = bytes((a + b) & 0xFF for a, b in zip(scan, prev))
+            rows.append(prev)
+            continue
         recon = bytearray(stride)
         for i in range(stride):
             a = recon[i - 3] if i >= 3 else 0
             b = prev[i]
             c = prev[i - 3] if i >= 3 else 0
             val = scan[i]
-            if ftype == 0:
-                recon[i] = val
-            elif ftype == 1:
+            if ftype == 1:
                 recon[i] = (val + a) & 0xFF
-            elif ftype == 2:
-                recon[i] = (val + b) & 0xFF
             elif ftype == 3:
                 recon[i] = (val + ((a + b) >> 1)) & 0xFF
             elif ftype == 4:
                 recon[i] = (val + _paeth(a, b, c)) & 0xFF
             else:
                 raise ValueError(f"unsupported PNG filter type {ftype}")
-        rows.append(bytes(recon))
-        prev = recon
+        prev = bytes(recon)
+        rows.append(prev)
     return width, height, rows
 
 
@@ -124,29 +133,24 @@ def downsample_rgb(width: int, height: int, rows: list[bytes], target: int) -> b
     """Deterministically area-average downsample a square RGB PNG to target x target."""
     if width != height or target <= 0:
         raise ValueError("source must be square and target > 0")
-    out_rows: list[bytes] = []
+    # The image is square. Compute pixel coverage once for both axes,
+    # preserving the original order of the weighted sums and rounding.
     scale = width / target
-    for ty in range(target):
-        y0 = ty * scale
-        y1 = (ty + 1) * scale
-        iy0 = int(y0)
-        iy1 = min(height - 1, int(y1 - 1e-9))
+    spans = []
+    for i in range(target):
+        start, end = i * scale, (i + 1) * scale
+        pixels = range(int(start), min(width, int(end - 1e-9) + 1))
+        spans.append([(j, min(end, j + 1.0) - max(start, float(j))) for j in pixels])
+
+    # A run of identical source rows also repeats the output row when
+    # vertical coverage is the same. Keep only the last few combinations.
+    @lru_cache(maxsize=8)
+    def resize_row(samples: tuple[tuple[bytes, float], ...]) -> bytes:
         row_buf = bytearray(target * 3)
-        for tx in range(target):
-            x0 = tx * scale
-            x1 = (tx + 1) * scale
-            ix0 = int(x0)
-            ix1 = min(width - 1, int(x1 - 1e-9))
+        for tx, span in enumerate(spans):
             r_acc = g_acc = b_acc = w_acc = 0.0
-            for sy in range(iy0, iy1 + 1):
-                wy = min(y1, sy + 1.0) - max(y0, float(sy))
-                if wy <= 0:
-                    continue
-                src_row = rows[sy]
-                for sx in range(ix0, ix1 + 1):
-                    wx = min(x1, sx + 1.0) - max(x0, float(sx))
-                    if wx <= 0:
-                        continue
+            for src_row, wy in samples:
+                for sx, wx in span:
                     w = wx * wy
                     idx = sx * 3
                     r_acc += src_row[idx] * w
@@ -157,7 +161,9 @@ def downsample_rgb(width: int, height: int, rows: list[bytes], target: int) -> b
             row_buf[dst] = min(255, int(round(r_acc / w_acc)))
             row_buf[dst + 1] = min(255, int(round(g_acc / w_acc)))
             row_buf[dst + 2] = min(255, int(round(b_acc / w_acc)))
-        out_rows.append(bytes(row_buf))
+        return bytes(row_buf)
+
+    out_rows = [resize_row(tuple((rows[y], wy) for y, wy in span)) for span in spans]
     return encode_png(target, target, 2, out_rows)
 
 

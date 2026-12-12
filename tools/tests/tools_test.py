@@ -3,11 +3,13 @@
 import copy
 import json
 import shutil
+import struct
 import sys
 import tarfile
 import tempfile
 import unittest
 import zipfile
+import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -22,6 +24,34 @@ from tools.adapters import clients, matrix, mcp_registry  # noqa: E402
 class ToolsTests(unittest.TestCase):
     def test_icons_match_disk_and_resamples_cleanly(self):
         self.assertEqual(build_icons.main(["--check"]), 0)
+
+    def test_png_up_repeats_rows_and_wraps_deltas(self):
+        def png(raw):
+            chunk = build_icons._png_chunk
+            header = struct.pack(">IIBBBBB", 1, 3, 8, 2, 0, 0, 0)
+            return (build_icons.PNG_SIGNATURE + chunk(b"IHDR", header)
+                    + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+
+        raw = bytes([0, 250, 20, 30, 2, 0, 0, 0, 2, 10, 255, 1])
+        self.assertEqual(
+            build_icons.decode_rgb_png(png(raw)),
+            (1, 3, [bytes([250, 20, 30]), bytes([250, 20, 30]), bytes([4, 19, 31])]),
+        )
+        with self.assertRaisesRegex(ValueError, "unsupported PNG filter"):
+            build_icons.decode_rgb_png(png(b"\x05" + raw[1:]))
+
+    def test_fractional_resampling_weights_repeated_rows(self):
+        # Each output pixel covers 1.5 by 1.5 source pixels. The blue row
+        # contributes two thirds of the bottom row and none of the top.
+        red = bytes([90, 0, 0])
+        green = bytes([0, 90, 0])
+        blue = bytes([0, 0, 90])
+        rows = [red + green + green] * 2 + [blue * 3]
+        output = build_icons.downsample_rgb(3, 3, rows, 2)
+        self.assertEqual(
+            build_icons.decode_rgb_png(output),
+            (2, 2, [bytes([60, 30, 0, 0, 90, 0]), bytes([20, 10, 60, 0, 30, 60])]),
+        )
 
     def test_generate_check_matches_disk(self):
         self.assertEqual(generate.main(["--check"]), 0)
