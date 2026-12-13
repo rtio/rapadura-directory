@@ -2,6 +2,7 @@ import copy
 import io
 import json
 import sys
+import threading
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -192,6 +193,30 @@ class CheckTests(unittest.TestCase):
         routes[("GET", ASM_URL)] = (200, {}, b"<html>maintenance</html>")
         with self.assertRaisesRegex(check_contract.ContractError, "not JSON"):
             check_contract.check(GATEWAY, "pages", fake_fetch(routes))
+
+    def test_metadata_requests_overlap_and_problems_follow_catalog_order(self):
+        _, services = check_contract.load_service_inputs(check_contract.SERVICES, check_contract.BRAND)
+        routes = healthy_gateway()
+        routes[("GET", PRM_PAGES_URL)][2]["resource"] = "wrong"
+        routes[("GET", PRM_MCP_URL)][2]["resource"] = "wrong"
+        routes[("GET", ASM_URL)][2]["issuer"] = "wrong"
+        fetch = fake_fetch(routes)
+        ready = threading.Barrier(3, timeout=3)
+
+        def wait_for_all_metadata(method, url, body=None):
+            if method == "GET":
+                ready.wait()
+            return fetch(method, url, body)
+
+        problems = check_contract.check_services(GATEWAY, iter(services), wait_for_all_metadata)
+        self.assertEqual([p.split()[0] for p in problems], ["/mcp/pages:", "/mcp:", "issuer"])
+        self.assertCountEqual([(m, url) for m, url, _ in fetch.calls], list(routes))
+
+    def test_multi_service_check_propagates_discovery_errors_in_catalog_order(self):
+        _, services = check_contract.load_service_inputs(check_contract.SERVICES, check_contract.BRAND)
+        with self.assertRaises(check_contract.ContractError) as error:
+            check_contract.check_services(GATEWAY, services, fake_fetch({}))
+        self.assertIn(PRM_PAGES_URL, str(error.exception))
 
     def test_multi_service_catalog_checks_all_services(self):
         _, services = check_contract.load_service_inputs(check_contract.SERVICES, check_contract.BRAND)

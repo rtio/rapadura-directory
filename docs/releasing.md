@@ -56,7 +56,7 @@ Reviewer credentials go into the portal only, never into this repository.
    git switch main && git pull --ff-only
    git tag v0.1.1 && git push origin v0.1.1
    ```
-4. **Watch `release.yml`.** It runs five jobs:
+4. **Watch `release.yml`.** It runs five jobs. After the tag and version checks, `verify` runs catalog validation, tests, Claude validation and live discovery in parallel. All four checks must pass before publication.
 
    | Job | What it does | Refuses when |
    |---|---|---|
@@ -65,6 +65,8 @@ Reviewer credentials go into the portal only, never into this repository.
    | `github-release` | Creates the GitHub Release, with the icon and the Claude field map attached | |
    | `chatgpt` | Builds `rapadura-chatgpt-vX.Y.Z.zip` strictly and attaches it | A placeholder is left in `listing.json` |
    | `platform-packages` | Builds deterministic Gemini, Antigravity, Cursor, Copilot, and M365 Copilot archives + MCP Registry `server.*.json` and attaches them to the release | Drift or packaging errors |
+
+   If one upload fails, rerun only the failed job so the release and the other upload stay intact. For a partial upload, check which assets already exist before retrying.
 
 5. **Finish ChatGPT by hand (owner action).** Download `rapadura-chatgpt-vX.Y.Z.zip` from the GitHub Release. At https://platform.openai.com/plugins choose the Rapadura plugin, then **Upload plugin to make changes** / **Upload new version**. Fix any findings the upload checks report, then **Submit for review**, and **Publish** once it is approved. Only one review can be open per plugin. (Changing the MCP URL of an existing OpenAI listing also requires OpenAI support.)
 6. **Check both Claude listings:**

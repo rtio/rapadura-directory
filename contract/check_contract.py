@@ -15,6 +15,7 @@ import json
 import sys
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -142,15 +143,18 @@ def check(gateway, scope, fetch):
 
 def check_services(gateway, services, fetch):
     """Check every declared service endpoint plus shared OAuth authorization server metadata."""
-    problems = []
+    services = list(services)
     required_scopes = []
     for svc in services:
-        problems.extend(check_service_endpoint(gateway, svc, fetch))
         for scope in svc.get("oauthScopesSupported", [svc["oauthScope"]]):
             if scope not in required_scopes:
                 required_scopes.append(scope)
-    problems.extend(check_auth_server(gateway, required_scopes, fetch))
-    return problems
+    # Independent reads can overlap. Keep each service's metadata before
+    # its challenge, and report failures in catalog order regardless of latency.
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        checks = [pool.submit(check_service_endpoint, gateway, svc, fetch) for svc in services]
+        checks.append(pool.submit(check_auth_server, gateway, required_scopes, fetch))
+        return [problem for check in checks for problem in check.result()]
 
 
 def load_inputs(listing_path, template_path):

@@ -53,6 +53,12 @@ verify_live = _load_module(
 )
 
 
+def _server_thread(server: ThreadingHTTPServer) -> threading.Thread:
+    # The default 500 ms poll delays each fixture's shutdown. This interval
+    # controls only how often the idle server checks for a shutdown request.
+    return threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.005}, daemon=True)
+
+
 class _StubServer:
     def __init__(self, routes: dict[str, tuple[int, dict[str, str], bytes]]) -> None:
         self.routes = routes
@@ -82,7 +88,7 @@ class _StubServer:
                 return
 
         self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
+        self.thread = _server_thread(self.httpd)
 
     @property
     def base_url(self) -> str:
@@ -1935,7 +1941,7 @@ class RedirectsAndLiveTests(unittest.TestCase):
         import http.client as _hc
 
         srv = _THS(("127.0.0.1", 0), _Head405Handler)
-        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t = _server_thread(srv)
         t.start()
         try:
             url = f"http://127.0.0.1:{srv.server_address[1]}"
