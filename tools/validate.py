@@ -454,7 +454,7 @@ def validate_skills(catalog: Catalog, root: Path, errors: list[str]) -> None:
 
 
 def validate_hygiene(root: Path, errors: list[str]) -> None:
-    for top in ("catalog", "skills", ".agents", "platforms", "assets", "claude", "chatgpt", ".github", "docs"):
+    for top in ("catalog", "skills", ".agents", "platforms", "preview", "assets", "claude", "chatgpt", ".github", "docs"):
         base = root / top
         if not base.exists():
             continue
