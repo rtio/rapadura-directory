@@ -20,11 +20,26 @@ def build(output: Path, *, recovery: bool = False) -> tuple[Path, Path]:
     scopes = ["mcp:read", "mcp:publish"] if recovery else ["mcp:read"]
     if not set(scopes).issubset(service["oauthScopesSupported"]):
         raise ValueError("Hosting requires explicit gateway scopes")
+    skills = ["rapadura-history", "rapadura-domains", "rapadura-traffic"]
     description = (
-        "Review static site versions and confirm a rollback. Publishing access also allows "
-        "creation, publishing, restoration and owner requests for sites and apps."
-        if recovery else "Inspect a static site's version history and see which version is live."
+        "Inspect static site versions and custom domains. Summarize recent HTTP responses "
+        "on servers offering site_traffic."
     )
+    prompts = [
+        "Show the versions of my Rapadura site.",
+        "List my site's custom domains.",
+        "Summarize recent HTTP responses for my site without showing visitor details.",
+    ]
+    if recovery:
+        skills.extend(["rapadura-recovery", "rapadura-request-domain"])
+        description += (
+            " Confirm a rollback or request a custom domain. Publishing access also allows "
+            "immediate domain detachment, site and app creation, publishing, restoration and owner requests."
+        )
+        prompts[:2] = [
+            "Preview a rollback of my site.",
+            "Preview a custom domain request for my site.",
+        ]
     common = {
         "name": name, "version": brand["version"], "description": description,
         "author": {"name": brand["developerName"]}, "homepage": brand["websiteURL"],
@@ -35,13 +50,10 @@ def build(output: Path, *, recovery: bool = False) -> tuple[Path, Path]:
     )}
     interface.update({
         "displayName": "Rapadura Recovery" if recovery else "Rapadura History",
-        "shortDescription": "Preview a site rollback" if recovery else "Explore site versions",
+        "shortDescription": "Manage static sites" if recovery else "Inspect static sites",
         "longDescription": f"{description} Read access includes sites, apps, non-secret variable values, logs, limits and operations. {brand['memberAccessNote']}",
         "supportURL": service["documentationURL"],
-        "defaultPrompt": [
-            "Show the versions of my Rapadura site.",
-            "Preview a rollback of my site." if recovery else "Which version of my site is live?",
-        ],
+        "defaultPrompt": prompts,
         "composerIcon": "./assets/icon.png", "logo": "./assets/logo.png",
     })
     plugin = {"$schema": f"{SCHEMAS}/plugin.schema.json", **common,
@@ -60,7 +72,6 @@ def build(output: Path, *, recovery: bool = False) -> tuple[Path, Path]:
     validate_png(logo)
     with tempfile.TemporaryDirectory() as directory:
         stage = Path(directory)
-        skills = ["rapadura-history"] + (["rapadura-recovery"] if recovery else [])
         files = {}
         for skill in skills:
             path = f"skills/{skill}/SKILL.md"
@@ -95,7 +106,7 @@ def build(output: Path, *, recovery: bool = False) -> tuple[Path, Path]:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output-dir", type=Path, default=ROOT / "dist" / "hosting-preview")
-    parser.add_argument("--recovery", action="store_true", help="Include rollback and request publishing access in ChatGPT")
+    parser.add_argument("--recovery", action="store_true", help="Include rollback and domain requests with publishing access in ChatGPT")
     args = parser.parse_args()
     for archive in build(args.output_dir, recovery=args.recovery):
         print(archive)

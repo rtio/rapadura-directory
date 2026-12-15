@@ -26,9 +26,14 @@ class HostingTests(unittest.TestCase):
                     second = hosting.build(root / "second", **args)
                     self.assertEqual([p.read_bytes() for p in first], [p.read_bytes() for p in second])
                     name = "rapadura-recovery" if recovery else "rapadura-history"
-                    skills = {"skills/rapadura-history/SKILL.md"}
+                    skills = {
+                        "skills/rapadura-history/SKILL.md",
+                        "skills/rapadura-traffic/SKILL.md",
+                        "skills/rapadura-domains/SKILL.md",
+                    }
                     if recovery:
                         skills.add("skills/rapadura-recovery/SKILL.md")
+                        skills.add("skills/rapadura-request-domain/SKILL.md")
                     with zipfile.ZipFile(first[0]) as chat, zipfile.ZipFile(first[1]) as claude:
                         self.assertEqual(set(chat.namelist()), skills | {
                             "plugin.json", "mcp.json", "assets/icon.png", "assets/logo.png"})
@@ -38,6 +43,21 @@ class HostingTests(unittest.TestCase):
                         self.assertEqual(json.loads(claude.read(".claude-plugin/plugin.json"))["name"], name)
                         for path in skills:
                             self.assertEqual(chat.read(path), claude.read(path))
+                        traffic = chat.read("skills/rapadura-traffic/SKILL.md")
+                        self.assertIn(b"site_traffic", traffic)
+                        self.assertNotIn(b"site_logs", traffic)
+                        domains = chat.read("skills/rapadura-domains/SKILL.md")
+                        self.assertIn(b"list_domains", domains)
+                        self.assertNotIn(b"request_domain", domains)
+                        self.assertNotIn(b"remove_domain", domains)
+                        if recovery:
+                            request = chat.read("skills/rapadura-request-domain/SKILL.md")
+                            for term in (b"domain.add", b"plan_change", b"confirmation", b"request_domain",
+                                         b"list_approvals", b"pending", b"digest"):
+                                self.assertIn(term, request)
+                            self.assertNotIn(b"remove_domain", request)
+                            self.assertIn(b"detachment", chat.read("plugin.json"))
+                            self.assertIn(b"detachment", claude.read("README.md"))
                         servers = json.loads(chat.read("mcp.json"))["mcpServers"]
                         self.assertEqual(list(servers), [name])
                         server = servers[name]
