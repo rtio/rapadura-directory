@@ -72,6 +72,8 @@ def generate(catalog: Catalog, root: Path) -> dict[Path, bytes]:
                 continue
             platform_col = f"**{entry['name']}** ({entry['vendor']})<br>{entry['integrationType']}"
             caps_col = entry["capabilitiesSummary"]
+            for svc in catalog.services:
+                caps_col = caps_col.replace("{" + svc["id"] + "ToolCount}", str(len(svc["tools"])))
             if entry["services"]:
                 svc_tags = " ".join(f"`{s}`" for s in entry["services"])
                 caps_col = f"{svc_tags}: {caps_col}"

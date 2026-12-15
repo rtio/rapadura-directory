@@ -5,7 +5,7 @@ Status: **Live & active (`v0.1.5`)** — both `net.rapadura/mcp` and `net.rapadu
 ## Manifests generated from `catalog/services.json`
 
 - [`server.pages.json`](server.pages.json) — `net.rapadura/pages` (`https://agents.rapadura.net/mcp/pages`, 7 consumer-friendly tools + MCP Apps cards)
-- [`server.mcp.json`](server.mcp.json) — `net.rapadura/mcp` (`https://agents.rapadura.net/mcp`, 20 developer static-hosting & domain tools)
+- [`server.mcp.json`](server.mcp.json) — `net.rapadura/mcp` (`https://agents.rapadura.net/mcp`, 33 site and app tools)
 
 Both files conform to `https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json` using `"type": "streamable-http"` remotes, repository provenance (`rtio/rapadura-directory`, GitHub ID `1485988391`), and matching `catalog/brand.json` version.
 

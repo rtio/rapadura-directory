@@ -32,7 +32,16 @@
       "ui://rapadura/page-card-v1.html",
       "ui://rapadura/pages-overview-v1.html"
     ],
-    "skill": "rapadura-pages"
+    "skill": "rapadura-pages",
+    "xaiAllowedTools": [
+      "list_pages",
+      "get_page",
+      "publishing_options",
+      "reserve_page",
+      "publish_page",
+      "get_publish_status",
+      "list_publish_operations"
+    ]
   },
   {
     "id": "mcp",
@@ -83,7 +92,20 @@
       "get_operation",
       "list_operations",
       "cancel_operation",
-      "plan_change"
+      "plan_change",
+      "apply_app_env",
+      "artisan",
+      "create_app",
+      "list_app_cron",
+      "list_app_env",
+      "list_apps",
+      "request_app_db",
+      "request_app_secret",
+      "run_app_command",
+      "set_app_cron",
+      "set_app_env",
+      "show_app_db",
+      "unset_app_env"
     ],
     "uiViews": [],
     "skill": "rapadura-sites",
@@ -91,6 +113,28 @@
       "rapadura-deploy-site",
       "rapadura-redirects-and-domains",
       "rapadura-debug-and-rollback"
+    ],
+    "xaiAllowedTools": [
+      "whoami",
+      "show_limits",
+      "list_zones",
+      "list_sites",
+      "show_site",
+      "create_site",
+      "publish_site",
+      "list_versions",
+      "rollback_site",
+      "delete_site",
+      "restore_site",
+      "site_logs",
+      "request_domain",
+      "list_domains",
+      "remove_domain",
+      "list_approvals",
+      "get_operation",
+      "list_operations",
+      "cancel_operation",
+      "plan_change"
     ]
   }
 ]

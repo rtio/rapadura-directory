@@ -110,6 +110,17 @@ def validate_catalog_files(catalog: Catalog, root: Path, errors: list[str]) -> N
         if sid in service_ids or not sid:
             errors.append(f"duplicate or empty service id: {sid!r}")
         service_ids.add(sid)
+        inventory = svc.get("tools")
+        allowed = svc.get("xaiAllowedTools")
+        if not isinstance(inventory, list) or not inventory or not all(isinstance(t, str) and t for t in inventory):
+            errors.append(f"service {sid}: invalid tool inventory")
+            inventory = []
+        elif len(set(inventory)) != len(inventory):
+            errors.append(f"service {sid}: duplicate tool")
+        if (not isinstance(allowed, list) or not allowed
+                or not all(isinstance(t, str) and t in inventory for t in allowed)
+                or len(set(allowed)) != len(allowed)):
+            errors.append(f"service {sid}: invalid xAI tool allowlist")
         if not REGISTRY_NAME_RE.match(svc.get("registryName", "")):
             errors.append(f"service {sid}: invalid registryName {svc.get('registryName')!r}")
         if not svc.get("endpointPath", "").startswith("/mcp"):
@@ -468,11 +479,12 @@ def main(argv: list[str] | None = None) -> int:
         if not path.is_file() or path.read_bytes() != content:
             errors.append(f"icon drift: {path.relative_to(ROOT)} (run python3 tools/build_icons.py)")
 
-    for path, content in desired_outputs(catalog, ROOT).items():
-        if not path.is_file() or path.read_bytes() != content:
-            errors.append(f"generated drift: {path.relative_to(ROOT)} (run python3 tools/generate.py)")
-
     validate_catalog_files(catalog, ROOT, errors)
+    if not errors:
+        for path, content in desired_outputs(catalog, ROOT).items():
+            if not path.is_file() or path.read_bytes() != content:
+                errors.append(f"generated drift: {path.relative_to(ROOT)} (run python3 tools/generate.py)")
+
     validate_skills(catalog, ROOT, errors)
     validate_schemas(catalog, ROOT, errors)
     validate_hygiene(ROOT, errors)
