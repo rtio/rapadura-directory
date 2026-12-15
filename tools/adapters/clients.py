@@ -126,7 +126,7 @@ def generate(catalog: Catalog, root: Path) -> dict[Path, bytes]:
                     "type": "mcp",
                     "server_label": key,
                     "server_url": url,
-                    "allowed_tools": svc["tools"],
+                    "allowed_tools": svc["xaiAllowedTools"],
                 }
                 for key, svc, url in services
             ]

@@ -8,7 +8,7 @@ The repository connects ChatGPT/Codex, Claude, Cursor, Grok, Gemini, Antigravity
 
 - **Gateway endpoints (`rtio/rapadura`):** Every assistant client talks to `https://agents.rapadura.net` using OAuth 2.1 (`dcr`, PKCE `S256`, RFC 9207 `iss`):
   - `/mcp/pages` (scope `pages`, 7 tools + `ui://rapadura/*` MCP App views) for consumer chat directories
-  - `/mcp` (scope `mcp`, 20 static-site, domain, version, and operation tools) for developer IDEs, CLIs, and coding agents
+  - `/mcp` (scope `mcp`, 33 site and app tools) for developer IDEs, CLIs, and coding agents
 - **Single source of truth (`catalog/` & `skills/`):**
   - `catalog/brand.json` holds version, URLs, legal links, and icon asset mappings.
   - `catalog/services.json` defines every public Rapadura MCP service.
@@ -22,7 +22,7 @@ This public repository holds **zero server code** and **zero secrets**.
 
 When `rtio/rapadura` launches a new hosted MCP service (for example `/mcp/<service>`):
 
-1. Append one entry to [`catalog/services.json`](../catalog/services.json) (`id`, `name`, `registryName`, `title`, `description`, `endpointPath`, `resourceMetadataPath`, `oauthScope`, `oauthScopesSupported`, `audience`, `transport`, `authModes`, `documentationURL`, `tools`, `skill`).
+1. Append one entry to [`catalog/services.json`](../catalog/services.json) (`id`, `name`, `registryName`, `title`, `description`, `endpointPath`, `resourceMetadataPath`, `oauthScope`, `oauthScopesSupported`, `audience`, `transport`, `authModes`, `documentationURL`, `tools`, `xaiAllowedTools`, `skill`). Keep the full inventory in `tools` and explicitly select the subset allowed in the xAI example in `xaiAllowedTools`. Use `{mcpToolCount}` or `{pagesToolCount}` in platform capability summaries so the matrix tracks each inventory.
 2. Add the corresponding workflow skill under `skills/<skill-name>/SKILL.md` (strict `agentskills.io` frontmatter).
 3. Run `python3 tools/generate.py && python3 tools/validate.py`.
    - `platforms/mcp-registry/server.<service>.json`, universal client configs (`platforms/clients/configs/`), `docs/compatibility-matrix.md`, and live `contract/check_contract.py` discovery checks automatically include the new service without modifying adapter code.

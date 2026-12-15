@@ -7,7 +7,9 @@ Rapadura members publish and manage their static hotsites on [Rapadura Network](
 Every platform points at Rapadura's hosted gateway ([rtio/rapadura](https://github.com/rtio/rapadura), private) with zero duplicated server code:
 
 - `https://agents.rapadura.net/mcp/pages` — chat-scoped `pages` service (`7` tools + `ui://rapadura/*` MCP App cards) for consumer directories
-- `https://agents.rapadura.net/mcp` — full member `mcp` service (`20` static-site, domain, version, and operation tools) for IDEs, CLIs, and coding agents
+- `https://agents.rapadura.net/mcp` — full member `mcp` service (`33` site and app tools) for IDEs, CLIs, and coding agents
+
+**Hosting preview** — [Inspect versions, traffic and domains](preview/hosting/README.md) with a separately authorized Hosting connection. Choose Recovery to request a domain or roll back a static site. The existing Pages connector keeps its seven tools.
 
 **Compatibility & readiness:** See the full generated [Compatibility Matrix](docs/compatibility-matrix.md) and [Unsupported Platforms](docs/unsupported-platforms.md). Official MCP Registry (`v0.1.5`, feeding VS Code & GitHub MCP Registry), ClawHub (`v0.1.5`), Glama.ai, and Gemini CLI Extensions Gallery are **live**; ChatGPT/OpenAI Plugins, Claude Directory, Meta Muse, Cursor, Grok (`xai-org/plugin-marketplace#2516`), and Cline MCP Marketplace (`cline/mcp-marketplace#4605`) are **submitted / in review**; GitHub Copilot CLI (`v0.1.6`, fixing `/mcp/pages` bundling and adding three local-workspace workflow skills after `github/awesome-copilot#6887` closed on `2026-12-10`) is **prepared for resubmission**; Microsoft 365 Copilot supports sideloading in eligible tenants (with Entra/Teams `OAuthPluginVault` and Teams App ID), while Copilot Store publishing remains gated on a company/commercial Microsoft Partner Center account; additional expansion targets across public registries, coding agents, workflow ecosystems, and enterprise/consumer platforms are tracked as `Planned` in [docs/compatibility-matrix.md](docs/compatibility-matrix.md).
 

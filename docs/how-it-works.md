@@ -6,7 +6,7 @@ Every client talks to the same hosted gateway (`https://agents.rapadura.net`, se
 
 ```
 ChatGPT / Codex / Dots / Claude Web / Duet / M365 / Muse ─> /mcp/pages  (scope "pages", 7 tools + MCP Apps cards)
-Cursor / Claude Code / Grok / Gemini CLI / Antigravity /  ─> /mcp        (scope "mcp", 20 site, domain & version tools)
+Cursor / Claude Code / Grok / Gemini CLI / Antigravity /  ─> /mcp        (scope "mcp", 33 site and app tools)
 Copilot / VS Code / Muse Code / Windsurf / Zed / OpenCode
 ```
 

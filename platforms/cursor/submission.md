@@ -21,7 +21,7 @@ mkdir -p ~/.cursor/plugins/local
 cp -R platforms/cursor/rapadura ~/.cursor/plugins/local/rapadura
 ```
 
-Verify Cursor loads the `rapadura` MCP server, prompts OAuth consent against `https://agents.rapadura.net/mcp`, discovers the 20 member tools, and surfaces both skills and `rules/rapadura.mdc`.
+Verify Cursor loads the `rapadura` MCP server, prompts OAuth consent against `https://agents.rapadura.net/mcp`, discovers the 33 site and app tools, and surfaces both skills and `rules/rapadura.mdc`.
 
 ## Submitting to the Cursor Marketplace (manual with owner approval)
 

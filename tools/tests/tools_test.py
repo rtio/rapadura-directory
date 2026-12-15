@@ -22,6 +22,36 @@ from tools.adapters import clients, matrix, mcp_registry  # noqa: E402
 
 
 class ToolsTests(unittest.TestCase):
+    def test_inventory_is_independent_of_xai_access(self):
+        cat = catalog.Catalog.load(ROOT)
+        member = cat.service("mcp")
+        sites = set("""whoami show_limits list_zones list_sites show_site create_site publish_site
+            list_versions rollback_site delete_site restore_site site_logs request_domain list_domains
+            remove_domain list_approvals get_operation list_operations cancel_operation plan_change""".split())
+        apps = set("""apply_app_env artisan create_app list_app_cron list_app_env list_apps
+            request_app_db request_app_secret run_app_command set_app_cron set_app_env
+            show_app_db unset_app_env""".split())
+        self.assertCountEqual(member["tools"], sites | apps)
+        member["tools"].append("future_tool")
+        path = ROOT / "platforms/clients/configs/xai-api-remote-mcp.json"
+        entries = json.loads(clients.generate(cat, ROOT)[path])["tools"]
+        allowed = {e["server_label"]: e["allowed_tools"] for e in entries}
+        self.assertCountEqual(allowed["rapadura"], sites)
+        self.assertEqual(allowed["rapadura-pages"], cat.service("pages")["tools"])
+        doc = matrix.generate(cat, ROOT)[ROOT / "docs/compatibility-matrix.md"].decode()
+        self.assertIn("34 `/mcp` tools", doc)
+        self.assertNotIn("33 `/mcp` tools", doc)
+
+    def test_catalog_rejects_duplicate_tools_and_unknown_permissions(self):
+        cat = catalog.Catalog.load(ROOT)
+        member = cat.service("mcp")
+        member["tools"].append("whoami")
+        member["xaiAllowedTools"] = ["unknown"]
+        errors = []
+        validate.validate_catalog_files(cat, ROOT, errors)
+        self.assertIn("service mcp: duplicate tool", errors)
+        self.assertIn("service mcp: invalid xAI tool allowlist", errors)
+
     def test_icons_match_disk_and_resamples_cleanly(self):
         self.assertEqual(build_icons.main(["--check"]), 0)
 
@@ -208,6 +238,7 @@ class ToolsTests(unittest.TestCase):
                 "mcpApps": False,
                 "documentationURL": "https://agents.rapadura.net/docs",
                 "tools": ["search_docs"],
+                "xaiAllowedTools": ["search_docs"],
                 "uiViews": [],
                 "skill": "rapadura-sites",
             }
